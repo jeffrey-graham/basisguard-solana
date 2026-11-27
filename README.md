@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/jeffrey-graham/basisguard-solana/actions/workflows/ci.yml/badge.svg)](https://github.com/jeffrey-graham/basisguard-solana/actions/workflows/ci.yml)
 [![Live Control Plane](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-0ea5e9)](https://jeffrey-graham.github.io/basisguard-solana/)
+[![Solana Devnet SBFv3](https://img.shields.io/badge/Solana%20Devnet-CWnx1ACu...hCHvq-9945FF)](https://explorer.solana.com/address/CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq?cluster=devnet)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](./LICENSE)
 
 **Built for:** [Solana Foundation `$100,000` Perps & Prediction Markets Sprint](https://hackathons.solana.com/hackathons/perps-and-prediction-markets) (`2026-12-01T13:30Z` → `2026-12-08T21:00Z`)  
@@ -64,7 +65,24 @@ Zero-heap fixed-layout (`256B` `BGG1` account) Solana SBF program with **9/9 nat
 3. **2-Step Timelocked Governance (`0x01`/`0x02`/`0x03`) & Freeze-Only `EmergencyPause` (`0x04`):** `>= 24h` (`48h` default) timelock bounded by immutable constitutional caps (`min_account_usd >= $2,000`, `max_spread_bps <= 50`, toxic venues permanently immutable); `EmergencyPause` strictly freezes and disarms any stale pending unpause flag.
 4. **Regime Checkpoints (`0x05`) & Mandate Execution Gate (`0x06`):** Enforces `$2,000` sizing floor, `<= 15 bps` spread, `<= 25 bps` `|basis|`, `<= 1.10x` drift, `<= 3.50x` perp leverage, and toxic-venue hard-blocking (Legacy Drift, Velocity, Jupiter Perps).
 
-*(Solana Devnet SBFv3 Program ID, PDA, confirmed TX signatures, Compute Units, and live Devnet SVM security proof results will be published in `data/devnet_verification.json` upon CI SBF build & Devnet verification.)*
+### Live Verified Solana Devnet Deployment & SVM Security Proofs ([`data/devnet_verification.json`](./data/devnet_verification.json), `$0.00` Mainnet Spend)
+
+- **Program ID (Upgradeable Loader v3):** [`CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq`](https://explorer.solana.com/address/CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq?cluster=devnet) (`67,104 B` ELF, SHA-256 `fa9c3ab7517435415b620e73a679f69e9470ea2969a3a2ded32fb7c63933ab79`, slot `526929711`)
+- **ProgramData PDA:** [`5Xn2sieLCEYmvYHAn2ednq3qx6ipay3NdruVb2dYoTVs`](https://explorer.solana.com/address/5Xn2sieLCEYmvYHAn2ednq3qx6ipay3NdruVb2dYoTVs?cluster=devnet)
+- **Canonical Guardian PDA (`BGG1`, bump `254`):** [`7bmBBsN4uxfRkzZWQXJKgrMHwVuUxPtgPPpd4WGFrN3r`](https://explorer.solana.com/address/7bmBBsN4uxfRkzZWQXJKgrMHwVuUxPtgPPpd4WGFrN3r?cluster=devnet)
+- **Live Devnet Durable Nonce Account:** [`5suDy8doZzyvFfCmmicYEZ2adQwqtMBVhqx32A1WpNb`](https://explorer.solana.com/address/5suDy8doZzyvFfCmmicYEZ2adQwqtMBVhqx32A1WpNb?cluster=devnet)
+
+| On-Chain Devnet Verification | Instruction / Attack Vector | Result / Explorer Proof | Compute Units |
+| :--- | :--- | :--- | :---: |
+| **Deploy SBFv3 Binary** | `DeployWithMaxDataLen` (`67,104 B`) | [Confirmed TX `2Qg8pBMK...hTUsY`](https://explorer.solana.com/tx/2Qg8pBMKTxHC5VTSFfphpz8mUAsXSsNt9cVpAJ8A5NfshyCn6es1P8MrJd6SEGoMMzY1RT2K5BFcnUx3CADhTUsY?cluster=devnet) | `2,970 CU` |
+| **Canonical PDA Init** | `0x00 Initialize` (CPI `CreateAccount`) | [Confirmed TX `4PthmDxx...wikgb`](https://explorer.solana.com/tx/4PthmDxx6wioqzyoQqpXKo8bkmpV9L5SxKm5qoAFtsFvdh3AZCiFPFaxxqePWM58gfy6ZDZZ5bYbwCU7s13wikgb?cluster=devnet) | `9,071 CU` |
+| **Regime Checkpoint** | `0x05 PublishRegimeCheckpoint` (`90.79%`, `2 bps`, `-5 bps`) | [Confirmed TX `3RpfWDwT...6k6e3`](https://explorer.solana.com/tx/3RpfWDwTc2MsNtLRJCVTnmf2RWhFT6XvCUkpD1ZdrUwDDbntmRwNSpBA9o1YpSpTvD78LUzwcbPDGF2Y4MG6k6e3?cluster=devnet) | `7,356 CU` |
+| **Valid Execution Intent** | `0x06 ValidateExecutionIntent` (`$10,000` Pacifica) | [Confirmed TX `4AwjrGb4...xnFRd`](https://explorer.solana.com/tx/4AwjrGb4wy7EG3Y77NXenEJMfWG3TY3fR9DnYwhHdcR52ZksmpgHycqNJbEN2TmBQkDKHwB31x98HXGKVRhxnFRd?cluster=devnet) | `7,582 CU` |
+| **Live Durable-Nonce Attack** | `ix[0]=AdvanceNonceAccount` (OK) + `ix[1]=ValidateIntent` | **REJECTED `Custom(6003)` (`0x1773`)** (`ERR_DURABLE_NONCE_FORBIDDEN`) | `2,833 CU` |
+| **1,034 bps Vacuum Spread** | `spread_bps = 1034 > 15` | **REJECTED `Custom(6014)` (`0x177e`)** (`ERR_SPREAD_EXCEEDS_CAP`) | `4,979 CU` |
+| **Legacy Drift Bitmask** | `venue_bit = 1 << 2` | **REJECTED `Custom(6012)` (`0x177c`)** (`ERR_VENUE_HARD_BLOCKED`) | `4,959 CU` |
+| **Jupiter Perps Trap** | `venue_bit = 1 << 4` | **REJECTED `Custom(6012)` (`0x177c`)** (`ERR_VENUE_HARD_BLOCKED`) | `4,959 CU` |
+| **Sub-`$2,000` Sizing Floor** | `account_usd = 500 < 2000` | **REJECTED `Custom(6018)` (`0x1782`)** (`ERR_ACCOUNT_BELOW_MIN_USD`) | `4,975 CU` |
 
 ---
 

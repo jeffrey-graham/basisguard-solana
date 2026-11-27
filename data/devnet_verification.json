@@ -1,0 +1,202 @@
+{
+  "schema": "basisguard-solana/devnet-verification/v1",
+  "verified_at_utc": "2026-11-27T16:36:55Z",
+  "mainnet_spend_usd": 0,
+  "cluster": "solana-devnet",
+  "program_id": "CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq",
+  "program_explorer_url": "https://explorer.solana.com/address/CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq?cluster=devnet",
+  "programdata_pda": "5Xn2sieLCEYmvYHAn2ednq3qx6ipay3NdruVb2dYoTVs",
+  "guardian_pda": "7bmBBsN4uxfRkzZWQXJKgrMHwVuUxPtgPPpd4WGFrN3r",
+  "guardian_pda_explorer_url": "https://explorer.solana.com/address/7bmBBsN4uxfRkzZWQXJKgrMHwVuUxPtgPPpd4WGFrN3r?cluster=devnet",
+  "deployment": {
+    "program_id": "CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq",
+    "programdata_pda": "5Xn2sieLCEYmvYHAn2ednq3qx6ipay3NdruVb2dYoTVs",
+    "deployer": "3pcmw8VQooZne1LehScj8FoWjtRF9nJqNfD8h8c5VmmY",
+    "buffer_account": "J7YvmT5Z69SYJ5gMdEV2pvE2qprxGoWvEtwC7g6Ydgu1",
+    "elf_bytes": 67104,
+    "elf_sha256": "fa9c3ab7517435415b620e73a679f69e9470ea2969a3a2ded32fb7c63933ab79",
+    "buffer_init_tx": "3trBzTnyQJvdCaw5odmuLkgNytFK16SV7B8ePSVnTQwzwuHRs1bLMEL2ZtnhySzwe237ubrDqatFpEZm7vq1Hh8R",
+    "deploy_tx": "2Qg8pBMKTxHC5VTSFfphpz8mUAsXSsNt9cVpAJ8A5NfshyCn6es1P8MrJd6SEGoMMzY1RT2K5BFcnUx3CADhTUsY",
+    "deploy_slot": 526929711,
+    "deploy_compute_units": 2970,
+    "already_deployed": false
+  },
+  "verification": {
+    "cluster": "devnet",
+    "rpc_url": "https://api.devnet.solana.com",
+    "authority": "3pcmw8VQooZne1LehScj8FoWjtRF9nJqNfD8h8c5VmmY",
+    "guardian_pda": "7bmBBsN4uxfRkzZWQXJKgrMHwVuUxPtgPPpd4WGFrN3r",
+    "guardian_bump": 254,
+    "transactions": {
+      "initialize": {
+        "instruction_tag": "0x00",
+        "signature": "4PthmDxx6wioqzyoQqpXKo8bkmpV9L5SxKm5qoAFtsFvdh3AZCiFPFaxxqePWM58gfy6ZDZZ5bYbwCU7s13wikgb",
+        "explorer_url": "https://explorer.solana.com/tx/4PthmDxx6wioqzyoQqpXKo8bkmpV9L5SxKm5qoAFtsFvdh3AZCiFPFaxxqePWM58gfy6ZDZZ5bYbwCU7s13wikgb?cluster=devnet",
+        "slot": 526929736,
+        "compute_units_consumed": 9071,
+        "fee_lamports": 7030
+      },
+      "publish_regime_checkpoint": {
+        "instruction_tag": "0x05",
+        "signature": "3RpfWDwTc2MsNtLRJCVTnmf2RWhFT6XvCUkpD1ZdrUwDDbntmRwNSpBA9o1YpSpTvD78LUzwcbPDGF2Y4MG6k6e3",
+        "explorer_url": "https://explorer.solana.com/tx/3RpfWDwTc2MsNtLRJCVTnmf2RWhFT6XvCUkpD1ZdrUwDDbntmRwNSpBA9o1YpSpTvD78LUzwcbPDGF2Y4MG6k6e3?cluster=devnet",
+        "slot": 526929760,
+        "compute_units_consumed": 7356,
+        "fee_lamports": 7030,
+        "params": {
+          "prob_7d_bps": 9079,
+          "spread_bps": 2,
+          "basis_bps": -5,
+          "venue_mask": 3
+        }
+      },
+      "validate_execution_intent_pass": {
+        "instruction_tag": "0x06",
+        "signature": "4AwjrGb4wy7EG3Y77NXenEJMfWG3TY3fR9DnYwhHdcR52ZksmpgHycqNJbEN2TmBQkDKHwB31x98HXGKVRhxnFRd",
+        "explorer_url": "https://explorer.solana.com/tx/4AwjrGb4wy7EG3Y77NXenEJMfWG3TY3fR9DnYwhHdcR52ZksmpgHycqNJbEN2TmBQkDKHwB31x98HXGKVRhxnFRd?cluster=devnet",
+        "slot": 526929788,
+        "compute_units_consumed": 7582,
+        "fee_lamports": 7030,
+        "intent": {
+          "venue": "PACIFICA",
+          "venue_bit": 1,
+          "spread_bps": 2,
+          "basis_bps": -5,
+          "notional_drift_bps": 10200,
+          "perp_leverage_bps": 23300,
+          "account_usd": 10000
+        }
+      }
+    },
+    "decoded_guardian_pda_state": {
+      "magic": "BGG1",
+      "version": 1,
+      "bump": 254,
+      "paused": false,
+      "has_pending_proposal": false,
+      "admin": "3pcmw8VQooZne1LehScj8FoWjtRF9nJqNfD8h8c5VmmY",
+      "operator": "3pcmw8VQooZne1LehScj8FoWjtRF9nJqNfD8h8c5VmmY",
+      "max_spread_bps": 15,
+      "max_abs_basis_bps": 25,
+      "max_notional_drift_bps": 11000,
+      "max_perp_leverage_bps": 35000,
+      "min_account_usd": 2000,
+      "allowed_venue_mask": 3,
+      "timelock_secs": 172800,
+      "policy_nonce": 0,
+      "checkpoint_ts": 1795797384,
+      "checkpoint_prob_7d_bps": 9079,
+      "checkpoint_spread_bps": 2,
+      "checkpoint_basis_bps": -5,
+      "checkpoint_venue_mask": 3,
+      "checkpoint_count": 1,
+      "last_intent_ts": 1795797391,
+      "validated_intents": 1,
+      "pause_count": 0
+    },
+    "live_svm_security_proofs": {
+      "durable_nonce_advance_nonce_rejection": {
+        "label": "Real Durable-Nonce TX (ix[0]=AdvanceNonceAccount + ix[1]=ValidateExecutionIntent)",
+        "nonce_account": "5suDy8doZzyvFfCmmicYEZ2adQwqtMBVhqx32A1WpNb",
+        "nonce_create_tx": "3bE5c1giZtaFSgzZU3Fi5V7bmKGceJ41ABMtPFhqUXQd87WF4bXgHkAi4ULJMhhX8Gb2tUC9sL7nrW8V9BisCMvw",
+        "durable_nonce_blockhash": "3yzgM8BYxzxTwCw4pNxNJ1S6GETNGqu3J2ZQXhNepGf9",
+        "expected_error_code": 6003,
+        "expected_error_name": "ERR_DURABLE_NONCE_FORBIDDEN",
+        "svm_err": {
+          "InstructionError": [
+            1,
+            {
+              "Custom": 6003
+            }
+          ]
+        },
+        "units_consumed": 2833,
+        "logs": [
+          "Program 11111111111111111111111111111111 invoke [1]",
+          "Program 11111111111111111111111111111111 success",
+          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
+          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 2683 of 202850 compute units",
+          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq failed: custom program error: 0x1773"
+        ],
+        "rejected_as_expected": true
+      },
+      "pacifica_1034bps_vacuum_spread_rejection": {
+        "label": "2026-02-02 Pacifica 1,034 bps Ask-Book Vacuum Spread",
+        "expected_error_code": 6014,
+        "svm_err": {
+          "InstructionError": [
+            0,
+            {
+              "Custom": 6014
+            }
+          ]
+        },
+        "units_consumed": 4979,
+        "logs": [
+          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
+          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 4979 of 200000 compute units",
+          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq failed: custom program error: 0x177e"
+        ],
+        "rejected_as_expected": true
+      },
+      "legacy_drift_venue_hard_block": {
+        "label": "Legacy Drift Protocol Venue Bitmask (1 << 2)",
+        "expected_error_code": 6012,
+        "svm_err": {
+          "InstructionError": [
+            0,
+            {
+              "Custom": 6012
+            }
+          ]
+        },
+        "units_consumed": 4959,
+        "logs": [
+          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
+          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 4959 of 200000 compute units",
+          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq failed: custom program error: 0x177c"
+        ],
+        "rejected_as_expected": true
+      },
+      "jupiter_perps_short_trap_hard_block": {
+        "label": "Jupiter Perps Short-Borrow Trap Bitmask (1 << 4)",
+        "expected_error_code": 6012,
+        "svm_err": {
+          "InstructionError": [
+            0,
+            {
+              "Custom": 6012
+            }
+          ]
+        },
+        "units_consumed": 4959,
+        "logs": [
+          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
+          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 4959 of 200000 compute units",
+          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq failed: custom program error: 0x177c"
+        ],
+        "rejected_as_expected": true
+      },
+      "sub_2000_sizing_floor_rejection": {
+        "label": "Sub-$2,000 Sizing Floor ($500 Account)",
+        "expected_error_code": 6018,
+        "svm_err": {
+          "InstructionError": [
+            0,
+            {
+              "Custom": 6018
+            }
+          ]
+        },
+        "units_consumed": 4975,
+        "logs": [
+          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
+          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 4975 of 200000 compute units",
+          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq failed: custom program error: 0x1782"
+        ],
+        "rejected_as_expected": true
+      }
+    }
+  },
+  "all_checks_passed": true
+}

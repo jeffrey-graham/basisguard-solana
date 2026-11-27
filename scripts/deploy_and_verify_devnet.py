@@ -546,9 +546,9 @@ def deploy_sbf_binary(
             buf_info = None
 
     if not buf_info:
-        needed = buf_rent + prog_rent + 15_000_000
+        needed = buf_rent + progdata_rent + prog_rent + 25_000_000
         bal = maybe_request_devnet_airdrop(rpc_url, dep_addr, needed)
-        if bal < needed:
+        if bal < buf_rent + prog_rent + 15_000_000:
             raise RuntimeError(
                 f"Insufficient Devnet SOL on deployer {dep_addr}: have {bal / 1e9:.6f} SOL, "
                 f"need >= {needed / 1e9:.6f} SOL for {len(elf_bytes)}B ELF."
@@ -622,10 +622,8 @@ def deploy_sbf_binary(
         last_sig, last_lbl = sent_batch[-1]
         print(f"    Confirmed batch through {last_lbl}: {last_sig}")
 
-    # Ensure deployer has enough for Program + ProgramData (DeployWithMaxDataLen refunds buffer back to payer after funding ProgramData!)
-    # Note: runtime transfers buffer lamports -> ProgramData inside DeployWithMaxDataLen when payer funds difference,
-    # and requires payer balance >= prog_rent + (progdata_rent - buf_rent) + tx fees!
-    needed_deploy = prog_rent + max(0, progdata_rent - buf_rent) + 10_000_000
+    # DeployWithMaxDataLen funds ProgramData from payer BEFORE refunding Buffer lamports back to payer
+    needed_deploy = progdata_rent + prog_rent + 10_000_000
     maybe_request_devnet_airdrop(rpc_url, dep_addr, needed_deploy)
 
     bh_str, _ = _get_latest_blockhash(rpc_url)
