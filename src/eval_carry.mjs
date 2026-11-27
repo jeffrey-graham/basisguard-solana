@@ -3,7 +3,7 @@
  * eval_carry.mjs — Stage-1 365-Day Multi-Venue Zero-LVR JitoSOL + Short SOL-PERP Carry Harness.
  *
  * Strictly causal hourly MTM accounting on the frozen real 365-day dataset
- * (sol-trading-lab/data/carry-365d/carry_365d_aligned.json.gz):
+ * (data/carry_365d_aligned.json.gz):
  *   - Uses Hyperliquid's OWN hourly `premium` for HL MTM basis (zero Binance proxy!).
  *   - Uses Pacifica's OWN `bid_impact_price` / `ask_impact_price` / `oracle_price` for PAC MTM & vacuum stress.
  *   - Models Maker (5.2 bps) & Taker (10.2 bps) RT fees, 15 bps/yr cross-venue rebalance drag,

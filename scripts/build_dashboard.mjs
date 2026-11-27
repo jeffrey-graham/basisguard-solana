@@ -544,12 +544,12 @@ export function renderBasisGuardHtml(payload) {
           ['Live L2 Book Updates / Heartbeats', pac.book_messages.toLocaleString('en-US') + ' frames | ' + pac.pongs_received + '/' + pac.pings_sent + ' pongs (0 reconnects)'],
           ['Live Spread Mean / $10k Sweep (Buy/Sell)', pac.spread_bps.mean.toFixed(2) + ' bps | ' + pac.sweep_10k_buy_bps.mean.toFixed(2) + ' / ' + pac.sweep_10k_sell_bps.mean.toFixed(2) + ' bps'],
           ['5s Post-Fill Adverse Selection / Edge Saved', '+' + pac.passive_maker_queue_sim.adverse_selection_5s_bps.mean.toFixed(2) + ' bps AS | +' + pac.passive_maker_queue_sim.est_edge_saved_vs_10k_sweep_bps.toFixed(2) + ' bps vs sweep'],
-          ['Live Vacuum Breaker Trip (>25 bps Basis)', pac.vacuum_trips + ' LIVE TRIP (peak |basis| ' + pac.abs_basis_bps.max.toFixed(2) + ' bps)'],
+          ['Live Vacuum Breaker Trip (>25 bps Basis)', pac.vacuum_trips + ' ' + (pac.vacuum_trips === 1 ? 'LIVE TRIP' : 'LIVE TRIPS') + ' (peak |basis| ' + pac.abs_basis_bps.max.toFixed(2) + ' bps)'],
         ],
       },
       {
         title: 'Hyperliquid Live WS & Live Funding Divergence',
-        badge: 'GREEN',
+        badge: SHADOW.soak_pass ? 'GREEN' : 'RED',
         badgeTxt: fmtPct(divApr) + ' PAC-HL SPREAD',
         big: 'HL ' + fmtPct(hlAnnFund) + ' vs PAC ' + fmtPct(pacAnnFund) + ' APR',
         cls: 'pos',
@@ -568,7 +568,7 @@ export function renderBasisGuardHtml(payload) {
         cls: 'pos',
         rows: [
           ['Jupiter One-Way / Median RT Cost', jup.one_way_cost_bps.mean.toFixed(2) + ' bps 1-way | ' + jup.round_trip_cost_bps.median.toFixed(2) + ' bps med RT'],
-          ['Duration / Errors / Crashes', SHADOW.duration_sec.toLocaleString('en-US') + 's (1.0h) | ' + SHADOW.error_count + ' errors | ' + SHADOW.crashes + ' crashes'],
+          ['Duration / Errors / Crashes', SHADOW.duration_sec.toLocaleString('en-US') + 's (' + (SHADOW.duration_sec / 3600).toFixed(1) + 'h) | ' + SHADOW.error_count + ' errors | ' + SHADOW.crashes + ' crashes'],
           ['Peak RSS / Compressed NDJSON Telemetry', SHADOW.peak_rss_mib.toFixed(2) + ' MiB (<80 cap) | ' + SHADOW.ndjson_gz_records.toLocaleString('en-US') + ' records'],
           ['Live Mainnet Wallet Spend', '$0.00 (Read-Only Shadow Soak)'],
         ],
@@ -619,86 +619,107 @@ export function renderBasisGuardHtml(payload) {
     const txs = ver.transactions || {};
     const st = ver.decoded_guardian_pda_state || {};
     const proofs = ver.live_svm_security_proofs || {};
+    const devnetOk = Boolean(DEVNET.all_checks_passed);
 
     // Left Card: Program Identity & Confirmed Live Devnet Transactions
     const leftCard = el('div', { className: 'card' }, [
       el('div', { className: 'card-head' }, [
         el('span', { className: 'card-title', textContent: 'Deployed SBFv3 Program & Live Confirmed Devnet TXs' }),
-        el('span', { className: 'badge GREEN', textContent: 'VERIFIED ON DEVNET' }),
+        el('span', { className: 'badge ' + (devnetOk ? 'GREEN' : 'RED'), textContent: devnetOk ? 'VERIFIED ON DEVNET' : 'CHECK FAILED' }),
       ]),
-      el('div', { className: 'metric-big pos', textContent: shortAddr(DEVNET.program_id) + ' (' + ((dep.elf_bytes || 0) / 1024).toFixed(1) + ' KB ELF)' }),
+      el('div', { className: 'metric-big ' + (devnetOk ? 'pos' : 'neg'), textContent: shortAddr(DEVNET.program_id) + ' (' + ((dep.elf_bytes || 0) / 1024).toFixed(1) + ' KB ELF)' }),
     ]);
 
     const kvRows = [
       ['Program ID (Upgradeable v3)', extLink(DEVNET.program_explorer_url, shortAddr(DEVNET.program_id) + ' [Explorer]')],
       ['Canonical Guardian PDA (BGG1)', extLink(DEVNET.guardian_pda_explorer_url, shortAddr(DEVNET.guardian_pda) + ' (bump ' + ver.guardian_bump + ')')],
-      ['ELF SHA-256 Checksum', el('b', { textContent: String(dep.elf_sha256 || 'n/a').slice(0, 20) + '...' })],
+      [
+        'On-Chain ELF SHA-256 Checksum',
+        String(dep.elf_sha256 || 'n/a').slice(0, 20) + '...' + (dep.onchain_elf_verified ? ' (BYTE-MATCH)' : ''),
+      ],
+      [
+        'Deploy SBFv3 Binary TX',
+        dep.deploy_tx
+          ? extLink('https://explorer.solana.com/tx/' + dep.deploy_tx + '?cluster=devnet', shortAddr(dep.deploy_tx) + ' (' + (dep.deploy_compute_units ?? 'n/a') + ' CU)')
+          : 'Previously deployed on-chain',
+      ],
       [
         '0x00 Initialize (CPI PDA)',
         txs.initialize?.explorer_url
           ? extLink(txs.initialize.explorer_url, shortAddr(txs.initialize.signature) + ' (' + (txs.initialize.compute_units_consumed ?? 'n/a') + ' CU)')
-          : el('b', { textContent: 'Previously initialized on-chain' }),
+          : 'Previously initialized on-chain',
       ],
       [
         '0x05 PublishRegimeCheckpoint',
         txs.publish_regime_checkpoint?.explorer_url
           ? extLink(txs.publish_regime_checkpoint.explorer_url, shortAddr(txs.publish_regime_checkpoint.signature) + ' (' + (txs.publish_regime_checkpoint.compute_units_consumed ?? 'n/a') + ' CU)')
-          : el('b', { textContent: 'n/a' }),
+          : 'n/a',
       ],
       [
         '0x06 ValidateIntent ($10k PAC)',
         txs.validate_execution_intent_pass?.explorer_url
           ? extLink(txs.validate_execution_intent_pass.explorer_url, shortAddr(txs.validate_execution_intent_pass.signature) + ' (' + (txs.validate_execution_intent_pass.compute_units_consumed ?? 'n/a') + ' CU)')
-          : el('b', { textContent: 'n/a' }),
+          : 'n/a',
       ],
       [
         'Decoded On-Chain Caps (256B)',
-        el('b', {
-          textContent:
-            'min $' + (st.min_account_usd ?? 2000) +
-            ' | spread <= ' + (st.max_spread_bps ?? 15) +
-            'bps | |basis| <= ' + (st.max_abs_basis_bps ?? 25) +
-            'bps | intents=' + (st.validated_intents ?? 0),
-        }),
+        'min $' + (st.min_account_usd ?? 2000) +
+          ' | spread <= ' + (st.max_spread_bps ?? 15) +
+          'bps | |basis| <= ' + (st.max_abs_basis_bps ?? 25) +
+          'bps | intents=' + (st.validated_intents ?? 0),
       ],
     ];
 
     kvRows.forEach((r) => {
+      const valNode = typeof r[1] === 'string' ? el('b', { textContent: r[1] }) : el('b', null, [r[1]]);
       leftCard.appendChild(
         el('div', { className: 'kv' }, [
           el('span', { textContent: r[0] }),
-          el('b', null, [r[1]]),
+          valNode,
         ]),
       );
     });
     grid.appendChild(leftCard);
 
-    // Right Card: Live Devnet SVM Security Proofs (Durable Nonce + Adversarial Rejections)
+    // Right Card: Live Devnet SVM Security Proofs (Durable Nonce + Adversarial Rejections + Governance)
+    const proofList = Object.values(proofs);
+    const passedCount = proofList.filter((p) => Boolean(p && p.rejected_as_expected)).length;
+    const allProofsOk = proofList.length > 0 && passedCount === proofList.length;
     const rightCard = el('div', { className: 'card' }, [
       el('div', { className: 'card-head' }, [
-        el('span', { className: 'card-title', textContent: 'Live Devnet SVM Adversarial & Durable-Nonce Proofs' }),
-        el('span', { className: 'badge GREEN', textContent: Object.keys(proofs).length + '/' + Object.keys(proofs).length + ' BLOCKED' }),
+        el('span', { className: 'card-title', textContent: 'Live Devnet SVM Security & Governance Proofs' }),
+        el('span', { className: 'badge ' + (allProofsOk ? 'GREEN' : 'RED'), textContent: passedCount + '/' + proofList.length + ' PROVEN' }),
       ]),
     ]);
 
     const tbl = el('table', null, [
       el('thead', null, [
         el('tr', null, [
-          el('th', { textContent: 'Attack / Breach Vector (Devnet SVM)' }),
-          el('th', { textContent: 'SVM Error' }),
+          el('th', { textContent: 'Vector / Instruction Proof (Devnet SVM)' }),
+          el('th', { textContent: 'SVM Outcome' }),
           el('th', { textContent: 'CU' }),
           el('th', { textContent: 'Result' }),
         ]),
       ]),
     ]);
     const tbody = el('tbody');
-    Object.values(proofs).forEach((p) => {
+    proofList.forEach((p) => {
+      const isRejection = p.expected_error_code != null;
+      const ok = Boolean(p.rejected_as_expected);
       tbody.appendChild(
         el('tr', null, [
           el('td', { textContent: p.label }),
-          el('td', { className: 'neg', textContent: 'Custom(' + p.expected_error_code + ')' }),
+          el('td', {
+            className: isRejection ? 'neg' : 'pos',
+            textContent: isRejection ? 'Custom(' + p.expected_error_code + ')' : String(p.expected_outcome || 'PASS'),
+          }),
           el('td', { textContent: String(p.units_consumed ?? 'n/a') }),
-          el('td', null, [el('span', { className: 'badge GREEN', textContent: p.rejected_as_expected ? 'REJECTED' : 'FAIL' })]),
+          el('td', null, [
+            el('span', {
+              className: 'badge ' + (ok ? 'GREEN' : 'RED'),
+              textContent: ok ? (isRejection ? 'REJECTED' : 'PASSED') : 'FAIL',
+            }),
+          ]),
         ]),
       );
     });
@@ -851,12 +872,16 @@ export function renderBasisGuardHtml(payload) {
     const mH1Key = calcTier === 'maker' ? 'multi_h1_ex_pct' : 'multi_taker_h1_ex_pct';
     const mH2Key = calcTier === 'maker' ? 'multi_h2_ex_pct' : 'multi_taker_h2_ex_pct';
 
+    const stressScale = calcSize / 10000;
+    const fmtStressBorrow = (s) =>
+      '-' + fmtUsd((s.borrow_cost_usd || 0) * stressScale) + ' borrow / ' + (s.liquidated ? 'LIQ 73% LTV' : 'OK');
+
     const rows = [
       {
         name: 'BasisGuard Multi-Venue Router (PAC+HL+KAM)',
         apr: isNoSweep ? noSweepMulti.apr_pct : multiAprSweep,
         drag: isNoSweep
-          ? '-$' + noSweepMulti.borrow_cost_usd.toFixed(0) + ' borrow / ' + (noSweepMulti.liquidated ? 'LIQ 73% LTV' : 'OK')
+          ? fmtStressBorrow(noSweepMulti)
           : calcSize < 2000
             ? '0.00% (Kamino-only < $2k)'
             : '-' + multiDragPct.toFixed(2) + '% (' + nb.multi_pac_withdrawals + 'P/' + nb.multi_hl_withdrawals + 'H)',
@@ -873,7 +898,7 @@ export function renderBasisGuardHtml(payload) {
         name: 'Pacifica 70/30 Econ-EMA-336h (Solana Native)',
         apr: isNoSweep ? noSweepPac.apr_pct : pacApr,
         drag: isNoSweep
-          ? '-$' + noSweepPac.borrow_cost_usd.toFixed(0) + ' borrow / ' + (noSweepPac.liquidated ? 'LIQ 73% LTV' : 'OK')
+          ? fmtStressBorrow(noSweepPac)
           : '-' + pacDragPct.toFixed(2) + '% (' + nb.pacifica_withdrawals + ' x $1, $0 bridge)',
         wf: isNoSweep
           ? 'LIQUIDATED'
@@ -885,7 +910,7 @@ export function renderBasisGuardHtml(payload) {
         name: 'Hyperliquid 70/30 Econ-EMA-336h (HL + Relay)',
         apr: hlApr,
         drag: isNoSweep
-          ? '-$' + noSweepHl.borrow_cost_usd.toFixed(0) + ' borrow / ' + (noSweepHl.liquidated ? 'LIQ 73% LTV' : 'OK')
+          ? fmtStressBorrow(noSweepHl)
           : '-' + hlDragPct.toFixed(2) + '% (' + nb.hl_withdrawals + ' x $1 + Relay)',
         wf: isNoSweep
           ? 'LIQUIDATED'

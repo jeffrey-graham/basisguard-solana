@@ -9,6 +9,7 @@
  */
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
@@ -17,6 +18,10 @@ import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import {
+  buildCompactDashboardPayload,
+  renderBasisGuardHtml,
+} from '../scripts/build_dashboard.mjs';
 import {
   DEFAULT_BENCHMARK_OUT,
   DEFAULT_DATASET_PATH,
@@ -517,10 +522,116 @@ test('index.html has zero .innerHTML, <=48 SVGs, valid inline JS, real embedded 
     const dev = JSON.parse(devRaw);
     assert.equal(dev.all_checks_passed, true);
     assert.equal(dev.mainnet_spend_usd, 0);
+    assert.equal(dev.deployment.onchain_elf_verified, true);
     assert.equal(
       dev.verification.live_svm_security_proofs.durable_nonce_advance_nonce_rejection.expected_error_code,
       6003,
     );
+    assert.ok(Object.keys(dev.verification.live_svm_security_proofs).length >= 11);
     assert.equal(embedded.devnet?.program_id, dev.program_id);
   }
+
+  // Verify index.html is deterministically in sync with scripts/build_dashboard.mjs + data/*.json
+  const snap = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'live_mainnet_snapshot.json'), 'utf8'));
+  const bench = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'stage1_jitosol_carry_v1.json'), 'utf8'));
+  const shadow = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'stage2_shadow_1h_20261127.json'), 'utf8'));
+  const devnet = existsSync(devnetPath) ? JSON.parse(readFileSync(devnetPath, 'utf8')) : null;
+  const regenerated = renderBasisGuardHtml(buildCompactDashboardPayload(snap, bench, shadow, devnet));
+  assert.equal(html, regenerated, 'Committed index.html is stale vs scripts/build_dashboard.mjs');
 });
+
+test('README.md metrics match data/*.json artifacts verbatim (zero stale numbers)', () => {
+  const readme = readFileSync(join(REPO_ROOT, 'README.md'), 'utf8');
+  assert.equal(readme.includes('/home/'), false);
+
+  const bench = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'stage1_jitosol_carry_v1.json'), 'utf8'));
+  const snap = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'live_mainnet_snapshot.json'), 'utf8'));
+  const shadow = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'stage2_shadow_1h_20261127.json'), 'utf8'));
+  const dev = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'devnet_verification.json'), 'utf8'));
+
+  const fmt3 = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(3)}%`;
+  for (const key of ['hl_70_ema336_maker', 'pac_70_ema336_maker', 'multi_70_ema336_maker', 'multi_70_ema336_taker']) {
+    const r = bench.core_matrix[key];
+    const apr = fmt3(r.full_365d_vs_kamino_real.annualized_return_pct);
+    const exReal = fmt3(r.full_365d_vs_kamino_real.excess_apr_pct);
+    const ex409 = fmt3(r.full_365d_vs_kamino_409.excess_apr_pct);
+    assert.ok(readme.includes(apr), `README missing ${key} APR ${apr}`);
+    assert.ok(readme.includes(exReal), `README missing ${key} excess vs Kamino real ${exReal}`);
+    assert.ok(readme.includes(ex409), `README missing ${key} excess vs 4.09% ${ex409}`);
+  }
+  assert.ok(
+    readme.includes(`+${bench.core_matrix.multi_70_ema336_maker.probability_calibration.brier_skill_score.toFixed(4)}`),
+    'README missing exact MULTI BSS',
+  );
+  assert.ok(readme.includes(`${snap.kamino.USDC.supply_apy_pct.toFixed(2)}%`), 'README missing live Kamino USDC supply APY');
+  assert.ok(readme.includes(`$${(snap.pacifica.total_onchain_tvl_usd / 1e6).toFixed(2)}M`), 'README missing Pacifica TVL');
+  assert.ok(readme.includes(`${snap.pacifica.reconciliation_diff_pct}%`), 'README missing Pacifica reconciliation diff');
+  assert.ok(readme.includes(`${shadow.pacifica.passive_maker_queue_sim.fill_rate_pct.toFixed(2)}%`), 'README missing 1h shadow fill rate');
+  assert.ok(readme.includes(dev.program_id), 'README missing Devnet Program ID');
+  assert.ok(readme.includes(dev.guardian_pda), 'README missing Devnet Guardian PDA');
+  assert.ok(readme.includes(dev.deployment.deploy_tx), 'README missing Devnet Deploy TX');
+});
+
+test('deploy_and_verify_devnet.py PDA derivation, ABI encoders, symlink boundary guard & metadata merge', () => {
+  const pyCheck = `
+import os, sys, tempfile
+sys.path.insert(0, os.path.join(${JSON.stringify(REPO_ROOT)}, "scripts"))
+import deploy_and_verify_devnet as dv
+
+# 1. Canonical PDA derivation matches live Devnet deployment
+_, pda_addr, bump = dv.derive_guardian_pda(
+    "CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq",
+    "3pcmw8VQooZne1LehScj8FoWjtRF9nJqNfD8h8c5VmmY",
+)
+assert pda_addr == "7bmBBsN4uxfRkzZWQXJKgrMHwVuUxPtgPPpd4WGFrN3r", pda_addr
+assert bump == 254, bump
+
+# 2. Instruction payload byte lengths match Rust ABI exactly
+assert len(dv.encode_propose_policy_change(100, b"\\x01" * 32)) == 70
+assert len(dv.encode_ts_only_ix(dv.IX_EXECUTE_POLICY_CHANGE, 100)) == 9
+assert len(dv.encode_ts_only_ix(dv.IX_CANCEL_POLICY_CHANGE, 100)) == 9
+assert len(dv.encode_ts_only_ix(dv.IX_EMERGENCY_PAUSE, 100)) == 9
+assert len(dv.encode_publish_regime_checkpoint(100, 9000, 2, -5, 3)) == 17
+assert len(dv.encode_validate_execution_intent(100, 1, 2, -5, 10200, 23300, 10000)) == 27
+
+# 3. _assert_outside_repo blocks repo root, repo subpath, and external symlink into repo
+for bad in [dv.REPO_ROOT, os.path.join(dv.REPO_ROOT, "k.json")]:
+    try:
+        dv._assert_outside_repo(bad)
+        raise AssertionError("Should have rejected " + bad)
+    except PermissionError:
+        pass
+with tempfile.TemporaryDirectory() as td:
+    link_p = os.path.join(td, "sym.json")
+    os.symlink(os.path.join(dv.REPO_ROOT, "README.md"), link_p)
+    try:
+        dv._assert_outside_repo(link_p)
+        raise AssertionError("Should have rejected symlink into repo")
+    except PermissionError:
+        pass
+
+# 4. merge_prior_devnet_metadata preserves historical deploy_tx, initialize & nonce_create_tx
+prior = {
+    "program_id": "ProgA",
+    "deployment": {"deploy_tx": "SigDep", "deploy_slot": 123, "deploy_compute_units": 2970, "buffer_account": "Buf1", "buffer_init_tx": "SigBuf"},
+    "verification": {
+        "transactions": {"initialize": {"signature": "SigInit"}, "publish_regime_checkpoint": {"signature": "SigCp"}, "validate_execution_intent_pass": {"signature": "SigVal"}},
+        "live_svm_security_proofs": {"durable_nonce_advance_nonce_rejection": {"nonce_create_tx": "SigNonce"}},
+    },
+}
+m_dep, m_ver = dv.merge_prior_devnet_metadata(
+    prior,
+    "ProgA",
+    {"program_id": "ProgA", "already_deployed": True},
+    {"transactions": {"initialize": {"signature": None}}, "live_svm_security_proofs": {"durable_nonce_advance_nonce_rejection": {"nonce_create_tx": None}}},
+)
+assert m_dep["deploy_tx"] == "SigDep"
+assert m_ver["transactions"]["initialize"]["signature"] == "SigInit"
+assert m_ver["transactions"]["publish_regime_checkpoint"]["signature"] == "SigCp"
+assert m_ver["live_svm_security_proofs"]["durable_nonce_advance_nonce_rejection"]["nonce_create_tx"] == "SigNonce"
+print("PY_UNIT_OK")
+`;
+  const out = execFileSync('python3', ['-c', pyCheck], { encoding: 'utf8' });
+  assert.ok(out.includes('PY_UNIT_OK'));
+});
+

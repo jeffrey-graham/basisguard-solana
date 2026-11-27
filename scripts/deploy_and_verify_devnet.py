@@ -76,7 +76,11 @@ VENUE_VELOCITY = 1 << 3
 VENUE_JUPITER_PERPS = 1 << 4
 
 # Expected custom error codes
+ERR_INVALID_INSTRUCTIONS_SYSVAR = 6002
 ERR_DURABLE_NONCE_FORBIDDEN = 6003
+ERR_DEADLINE_OUT_OF_BOUNDS = 6005
+ERR_GUARDIAN_PAUSED = 6007
+ERR_TIMELOCK_NOT_MATURED = 6011
 ERR_VENUE_HARD_BLOCKED = 6012
 ERR_SPREAD_EXCEEDS_CAP = 6014
 ERR_ACCOUNT_BELOW_MIN_USD = 6018
@@ -209,10 +213,21 @@ def derive_guardian_pda(program_id_b58: str, admin_pubkey_b58: str) -> Tuple[byt
     return find_program_address([GUARDIAN_SEED, b58decode(admin_pubkey_b58)], program_id_b58)
 
 
-def _load_keypair_outside_repo(path: str) -> Tuple[bytes, bytes, str]:
+def _assert_outside_repo(path: str) -> str:
     abs_p = os.path.abspath(os.path.expanduser(path))
-    if abs_p.startswith(REPO_ROOT + os.sep):
-        raise PermissionError("Refusing to load keypair from inside repository")
+    real_p = os.path.realpath(abs_p)
+    real_root = os.path.realpath(REPO_ROOT)
+    for cand in (abs_p, real_p):
+        try:
+            if os.path.commonpath([cand, real_root]) == real_root:
+                raise PermissionError("Refusing to read or write keypair inside repository")
+        except ValueError:
+            pass
+    return abs_p
+
+
+def _load_keypair_outside_repo(path: str) -> Tuple[bytes, bytes, str]:
+    abs_p = _assert_outside_repo(path)
     with open(abs_p, "r", encoding="utf-8") as f:
         raw = bytes(json.load(f))
     if len(raw) != 64:
@@ -224,9 +239,7 @@ def _generate_or_load_keypair_outside_repo(path: str, overwrite: bool = False) -
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-    abs_p = os.path.abspath(os.path.expanduser(path))
-    if abs_p.startswith(REPO_ROOT + os.sep):
-        raise PermissionError("Refusing to store keypair inside repository")
+    abs_p = _assert_outside_repo(path)
     if os.path.exists(abs_p) and not overwrite:
         return _load_keypair_outside_repo(abs_p)
     os.makedirs(os.path.dirname(abs_p), mode=0o700, exist_ok=True)
@@ -456,6 +469,96 @@ def encode_validate_execution_intent(
     )
 
 
+def encode_propose_policy_change(
+    valid_until_ts: int,
+    new_operator_pub: bytes,
+    *,
+    max_spread_bps: int = 12,
+    max_abs_basis_bps: int = 20,
+    max_notional_drift_bps: int = 10_800,
+    max_perp_leverage_bps: int = 30_000,
+    min_account_usd: int = 2_500,
+    allowed_venue_mask: int = VENUE_PACIFICA,
+    unpause_on_execute: int = 0,
+    new_timelock_secs: int = 86_400,
+) -> bytes:
+    if len(new_operator_pub) != 32:
+        raise ValueError("new_operator_pub must be 32 bytes")
+    return struct.pack(
+        "<Bq32sHHHHQHBqH",
+        IX_PROPOSE_POLICY_CHANGE,
+        valid_until_ts,
+        new_operator_pub,
+        max_spread_bps,
+        max_abs_basis_bps,
+        max_notional_drift_bps,
+        max_perp_leverage_bps,
+        min_account_usd,
+        allowed_venue_mask,
+        unpause_on_execute,
+        new_timelock_secs,
+        0,
+    )
+
+
+def encode_ts_only_ix(tag: int, valid_until_ts: int) -> bytes:
+    return struct.pack("<Bq", tag, valid_until_ts)
+
+
+def verify_onchain_elf(
+    rpc_url: str,
+    program_id: str,
+    so_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    prog_info = _rpc(
+        rpc_url,
+        {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [program_id, {"encoding": "base64", "commitment": "confirmed"}]},
+    )["result"]["value"]
+    if not prog_info or not prog_info.get("executable"):
+        raise RuntimeError(f"Program {program_id} is not executable on {rpc_url}")
+    if prog_info.get("owner") != BPF_LOADER_UPGRADEABLE_ID:
+        raise RuntimeError(f"Unexpected program owner for {program_id}: {prog_info.get('owner')}")
+    prog_raw = base64.b64decode(prog_info["data"][0])
+    if len(prog_raw) < PROGRAM_ACCOUNT_SIZE or struct.unpack_from("<I", prog_raw, 0)[0] != 2:
+        raise RuntimeError(f"Invalid Upgradeable Loader v3 Program account layout for {program_id}")
+    programdata_pda = b58encode(prog_raw[4:36])
+
+    pd_info = _rpc(
+        rpc_url,
+        {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [programdata_pda, {"encoding": "base64", "commitment": "confirmed"}]},
+    )["result"]["value"]
+    if not pd_info or pd_info.get("owner") != BPF_LOADER_UPGRADEABLE_ID:
+        raise RuntimeError(f"ProgramData {programdata_pda} missing on {rpc_url}")
+    pd_raw = base64.b64decode(pd_info["data"][0])
+    if len(pd_raw) <= PROGRAMDATA_METADATA_SIZE or struct.unpack_from("<I", pd_raw, 0)[0] != 3:
+        raise RuntimeError(f"Invalid ProgramData metadata for {programdata_pda}")
+    onchain_elf = pd_raw[PROGRAMDATA_METADATA_SIZE:]
+    if onchain_elf[:4] != b"\x7fELF":
+        raise RuntimeError(f"On-chain ProgramData {programdata_pda} does not start with ELF header")
+
+    result: Dict[str, Any] = {
+        "program_id": program_id,
+        "programdata_pda": programdata_pda,
+        "executable": True,
+        "onchain_elf_bytes": len(onchain_elf),
+        "onchain_elf_sha256": hashlib.sha256(onchain_elf).hexdigest(),
+        "matches_local_artifact": None,
+    }
+    if so_path and os.path.exists(so_path):
+        local_elf = open(so_path, "rb").read()
+        prefix = onchain_elf[: len(local_elf)]
+        tail_nonzero = any(b != 0 for b in onchain_elf[len(local_elf) :])
+        matched = len(onchain_elf) >= len(local_elf) and prefix == local_elf and not tail_nonzero
+        result["local_elf_bytes"] = len(local_elf)
+        result["local_elf_sha256"] = hashlib.sha256(local_elf).hexdigest()
+        result["matches_local_artifact"] = matched
+        if not matched:
+            raise RuntimeError(
+                f"On-chain ELF mismatch for {program_id}: local={result['local_elf_sha256']} onchain={result['onchain_elf_sha256']}"
+            )
+    return result
+
+
 def maybe_request_devnet_airdrop(rpc_url: str, pubkey: str, min_needed_lamports: int) -> int:
     bal = int(_rpc(rpc_url, {"jsonrpc": "2.0", "id": 1, "method": "getBalance", "params": [pubkey]})["result"]["value"])
     if bal >= min_needed_lamports:
@@ -489,7 +592,7 @@ def deploy_sbf_binary(
         raise ValueError(f"{so_path} is not a valid ELF binary")
 
     sha256_hex = hashlib.sha256(elf_bytes).hexdigest()
-    dep_seed, dep_pub, dep_addr = _load_keypair_outside_repo(deployer_keypair_path)
+    dep_seed, dep_pub, dep_addr = _generate_or_load_keypair_outside_repo(deployer_keypair_path, overwrite=False)
     prog_seed, prog_pub, prog_addr = _generate_or_load_keypair_outside_repo(program_keypair_path, overwrite=False)
     pda_bytes, pda_addr, _ = find_program_address([prog_pub], BPF_LOADER_UPGRADEABLE_ID)
 
@@ -498,13 +601,15 @@ def deploy_sbf_binary(
         {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [prog_addr, {"encoding": "base64"}]},
     )["result"]["value"]
     if existing and existing.get("executable"):
-        print(f"[i] BasisGuardGuardian {prog_addr} is already executable on Devnet!")
+        elf_check = verify_onchain_elf(rpc_url, prog_addr, so_path=so_path)
+        print(f"[i] BasisGuardGuardian {prog_addr} is already executable on Devnet (ELF SHA-256 verified)!")
         return {
             "program_id": prog_addr,
             "programdata_pda": pda_addr,
             "deployer": dep_addr,
             "elf_bytes": len(elf_bytes),
             "elf_sha256": sha256_hex,
+            "onchain_elf_verified": bool(elf_check.get("matches_local_artifact")),
             "already_deployed": True,
         }
 
@@ -906,116 +1011,16 @@ def execute_and_verify_onchain(
     )["result"]["value"]
     decoded_state = decode_guardian_state(base64.b64decode(pda_post["data"][0]))
 
-    # 4. LIVE DEVNET SVM PROOF OF DURABLE-NONCE REJECTION (Real Nonce Account + AdvanceNonceAccount!)
-    nonce_pub, nonce_addr, nonce_blockhash, nonce_create_tx = _ensure_devnet_nonce_account(
-        rpc_url, dep_seed, dep_pub, nonce_keypair_path
+    # 4 & 5. Live Devnet SVM Security Proofs (Durable Nonce, Dust-Griefing CPI, Timelock, Pause, Guardrails)
+    adv_proofs = run_live_svm_security_proofs(
+        program_id,
+        rpc_url=rpc_url,
+        dep_seed=dep_seed,
+        dep_pub=dep_pub,
+        pda_bytes=pda_bytes,
+        nonce_keypair_path=nonce_keypair_path,
+        allow_create_nonce=True,
     )
-    chain_ts = _get_chain_timestamp(rpc_url)
-    durable_intent_ix = encode_validate_execution_intent(
-        valid_until_ts=chain_ts + 180,
-        venue_bit=VENUE_PACIFICA,
-        spread_bps=2,
-        basis_bps=-5,
-        drift_bps=10_200,
-        perp_lev_bps=23_300,
-        account_usd=10_000,
-    )
-    adv_nonce_ix = struct.pack("<I", 4)  # SystemInstruction::AdvanceNonceAccount = 4u32 LE
-    # Account order: [0]=dep(ws), [1]=nonce_acct(w), [2]=guardian_pda(w),
-    #                [3]=SysvarRecentBlockhashes(ro), [4]=SysvarInstructions(ro),
-    #                [5]=SystemProgram(ro), [6]=BasisGuardProgram(ro)
-    msg_nonce_attack = (
-        bytes([1, 0, 4])
-        + encode_compact_u16(7)
-        + dep_pub
-        + nonce_pub
-        + pda_bytes
-        + rbh_bytes
-        + ix_sv_bytes
-        + sys_bytes
-        + prog_bytes
-        + b58decode(nonce_blockhash)
-        + encode_compact_u16(2)
-        + _encode_ix(5, [1, 3, 0], adv_nonce_ix)
-        + _encode_ix(6, [0, 2, 4], durable_intent_ix)
-    )
-    tx_nonce_attack = encode_compact_u16(1) + _sign_ed25519(dep_seed, msg_nonce_attack) + msg_nonce_attack
-    nonce_sim = _simulate_tx(rpc_url, tx_nonce_attack, sig_verify=True, replace_recent_blockhash=False)
-    expected_nonce_err = {"InstructionError": [1, {"Custom": ERR_DURABLE_NONCE_FORBIDDEN}]}
-    if nonce_sim.get("err") != expected_nonce_err:
-        raise RuntimeError(
-            f"Expected Devnet SVM durable-nonce rejection {expected_nonce_err}, got {nonce_sim}"
-        )
-    print(
-        f"[+] LIVE DEVNET SVM PROOF PASSED: Real AdvanceNonceAccount TX rejected with "
-        f"Custom({ERR_DURABLE_NONCE_FORBIDDEN}) (ERR_DURABLE_NONCE_FORBIDDEN)! "
-        f"CU={nonce_sim.get('unitsConsumed')}"
-    )
-
-    # 5. Live Devnet SVM simulateTransaction proofs for adversarial policy rejections
-    def _sim_intent_rejection(label: str, ix_bytes: bytes, expected_code: int) -> Dict[str, Any]:
-        bh_s, _ = _get_latest_blockhash(rpc_url)
-        msg_s = (
-            bytes([1, 0, 2])
-            + encode_compact_u16(4)
-            + dep_pub
-            + pda_bytes
-            + ix_sv_bytes
-            + prog_bytes
-            + b58decode(bh_s)
-            + encode_compact_u16(1)
-            + _encode_ix(3, [0, 1, 2], ix_bytes)
-        )
-        tx_s = encode_compact_u16(1) + _sign_ed25519(dep_seed, msg_s) + msg_s
-        sim = _simulate_tx(rpc_url, tx_s, sig_verify=True, replace_recent_blockhash=False)
-        exp = {"InstructionError": [0, {"Custom": expected_code}]}
-        if sim.get("err") != exp:
-            raise RuntimeError(f"Expected {label} rejection {exp}, got {sim}")
-        print(f"[+] LIVE DEVNET SVM PROOF PASSED: {label} rejected with Custom({expected_code}) (CU={sim.get('unitsConsumed')})")
-        return {
-            "label": label,
-            "expected_error_code": expected_code,
-            "svm_err": sim.get("err"),
-            "units_consumed": sim.get("unitsConsumed"),
-            "logs": sim.get("logs") or [],
-            "rejected_as_expected": True,
-        }
-
-    chain_ts = _get_chain_timestamp(rpc_url)
-    adv_proofs = {
-        "durable_nonce_advance_nonce_rejection": {
-            "label": "Real Durable-Nonce TX (ix[0]=AdvanceNonceAccount + ix[1]=ValidateExecutionIntent)",
-            "nonce_account": nonce_addr,
-            "nonce_create_tx": nonce_create_tx,
-            "durable_nonce_blockhash": nonce_blockhash,
-            "expected_error_code": ERR_DURABLE_NONCE_FORBIDDEN,
-            "expected_error_name": "ERR_DURABLE_NONCE_FORBIDDEN",
-            "svm_err": nonce_sim.get("err"),
-            "units_consumed": nonce_sim.get("unitsConsumed"),
-            "logs": nonce_sim.get("logs") or [],
-            "rejected_as_expected": True,
-        },
-        "pacifica_1034bps_vacuum_spread_rejection": _sim_intent_rejection(
-            "2026-02-02 Pacifica 1,034 bps Ask-Book Vacuum Spread",
-            encode_validate_execution_intent(chain_ts + 180, VENUE_PACIFICA, 1034, 0, 10_000, 23_300, 10_000),
-            ERR_SPREAD_EXCEEDS_CAP,
-        ),
-        "legacy_drift_venue_hard_block": _sim_intent_rejection(
-            "Legacy Drift Protocol Venue Bitmask (1 << 2)",
-            encode_validate_execution_intent(chain_ts + 180, VENUE_LEGACY_DRIFT, 2, 0, 10_000, 23_300, 10_000),
-            ERR_VENUE_HARD_BLOCKED,
-        ),
-        "jupiter_perps_short_trap_hard_block": _sim_intent_rejection(
-            "Jupiter Perps Short-Borrow Trap Bitmask (1 << 4)",
-            encode_validate_execution_intent(chain_ts + 180, VENUE_JUPITER_PERPS, 2, 0, 10_000, 23_300, 10_000),
-            ERR_VENUE_HARD_BLOCKED,
-        ),
-        "sub_2000_sizing_floor_rejection": _sim_intent_rejection(
-            "Sub-$2,000 Sizing Floor ($500 Account)",
-            encode_validate_execution_intent(chain_ts + 180, VENUE_PACIFICA, 2, 0, 10_000, 23_300, 500),
-            ERR_ACCOUNT_BELOW_MIN_USD,
-        ),
-    }
 
     return {
         "cluster": "devnet",
@@ -1064,6 +1069,292 @@ def execute_and_verify_onchain(
     }
 
 
+def run_live_svm_security_proofs(
+    program_id: str,
+    *,
+    rpc_url: str,
+    dep_seed: bytes,
+    dep_pub: bytes,
+    pda_bytes: bytes,
+    nonce_keypair_path: str,
+    allow_create_nonce: bool = True,
+) -> Dict[str, Any]:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    prog_bytes = b58decode(program_id)
+    sys_bytes = b58decode(SYSTEM_PROGRAM_ID)
+    ix_sv_bytes = b58decode(SYSVAR_INSTRUCTIONS_ID)
+    rbh_bytes = b58decode(SYSVAR_RECENT_BLOCKHASHES_ID)
+
+    # 1. Real Durable-Nonce Attack Proof (ix[0]=AdvanceNonceAccount + ix[1]=ValidateExecutionIntent)
+    if allow_create_nonce:
+        nonce_pub, nonce_addr, nonce_blockhash, nonce_create_tx = _ensure_devnet_nonce_account(
+            rpc_url, dep_seed, dep_pub, nonce_keypair_path
+        )
+    else:
+        _, nonce_pub, nonce_addr = _load_keypair_outside_repo(nonce_keypair_path)
+        ninfo = _rpc(
+            rpc_url,
+            {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [nonce_addr, {"encoding": "base64", "commitment": "confirmed"}]},
+        )["result"]["value"]
+        if not ninfo or ninfo.get("owner") != SYSTEM_PROGRAM_ID:
+            raise RuntimeError(f"Durable nonce account {nonce_addr} not found on Devnet for readonly verification")
+        nraw = base64.b64decode(ninfo["data"][0])
+        if len(nraw) != NONCE_ACCOUNT_LEN or nraw[8:40] != dep_pub:
+            raise RuntimeError(f"Durable nonce account {nonce_addr} layout/authority mismatch")
+        nonce_blockhash = b58encode(nraw[40:72])
+        nonce_create_tx = None
+
+    chain_ts = _get_chain_timestamp(rpc_url)
+    durable_intent_ix = encode_validate_execution_intent(
+        valid_until_ts=chain_ts + 180,
+        venue_bit=VENUE_PACIFICA,
+        spread_bps=2,
+        basis_bps=-5,
+        drift_bps=10_200,
+        perp_lev_bps=23_300,
+        account_usd=10_000,
+    )
+    adv_nonce_ix = struct.pack("<I", 4)  # SystemInstruction::AdvanceNonceAccount = 4u32 LE
+    msg_nonce_attack = (
+        bytes([1, 0, 4])
+        + encode_compact_u16(7)
+        + dep_pub
+        + nonce_pub
+        + pda_bytes
+        + rbh_bytes
+        + ix_sv_bytes
+        + sys_bytes
+        + prog_bytes
+        + b58decode(nonce_blockhash)
+        + encode_compact_u16(2)
+        + _encode_ix(5, [1, 3, 0], adv_nonce_ix)
+        + _encode_ix(6, [0, 2, 4], durable_intent_ix)
+    )
+    tx_nonce_attack = encode_compact_u16(1) + _sign_ed25519(dep_seed, msg_nonce_attack) + msg_nonce_attack
+    nonce_sim = _simulate_tx(rpc_url, tx_nonce_attack, sig_verify=True, replace_recent_blockhash=False)
+    expected_nonce_err = {"InstructionError": [1, {"Custom": ERR_DURABLE_NONCE_FORBIDDEN}]}
+    if nonce_sim.get("err") != expected_nonce_err:
+        raise RuntimeError(f"Expected Devnet SVM durable-nonce rejection {expected_nonce_err}, got {nonce_sim}")
+    print(
+        f"[+] LIVE DEVNET SVM PROOF PASSED: Real AdvanceNonceAccount TX rejected with "
+        f"Custom({ERR_DURABLE_NONCE_FORBIDDEN}) (CU={nonce_sim.get('unitsConsumed')})"
+    )
+
+    def _sim_single(label: str, ix_bytes: bytes, expected_code: int, *, sv_override: Optional[bytes] = None) -> Dict[str, Any]:
+        bh_s, _ = _get_latest_blockhash(rpc_url)
+        sv = sv_override if sv_override is not None else ix_sv_bytes
+        msg_s = (
+            bytes([1, 0, 2])
+            + encode_compact_u16(4)
+            + dep_pub
+            + pda_bytes
+            + sv
+            + prog_bytes
+            + b58decode(bh_s)
+            + encode_compact_u16(1)
+            + _encode_ix(3, [0, 1, 2], ix_bytes)
+        )
+        tx_s = encode_compact_u16(1) + _sign_ed25519(dep_seed, msg_s) + msg_s
+        sim = _simulate_tx(rpc_url, tx_s, sig_verify=True, replace_recent_blockhash=False)
+        exp = {"InstructionError": [0, {"Custom": expected_code}]}
+        if sim.get("err") != exp:
+            raise RuntimeError(f"Expected {label} rejection {exp}, got {sim}")
+        print(f"[+] LIVE DEVNET SVM PROOF PASSED: {label} rejected with Custom({expected_code}) (CU={sim.get('unitsConsumed')})")
+        return {
+            "label": label,
+            "expected_error_code": expected_code,
+            "svm_err": sim.get("err"),
+            "units_consumed": sim.get("unitsConsumed"),
+            "logs": sim.get("logs") or [],
+            "rejected_as_expected": True,
+        }
+
+    def _sim_pair(label: str, ix0: bytes, ix1: bytes, expected_err: Any) -> Dict[str, Any]:
+        bh_s, _ = _get_latest_blockhash(rpc_url)
+        msg_s = (
+            bytes([1, 0, 2])
+            + encode_compact_u16(4)
+            + dep_pub
+            + pda_bytes
+            + ix_sv_bytes
+            + prog_bytes
+            + b58decode(bh_s)
+            + encode_compact_u16(2)
+            + _encode_ix(3, [0, 1, 2], ix0)
+            + _encode_ix(3, [0, 1, 2], ix1)
+        )
+        tx_s = encode_compact_u16(1) + _sign_ed25519(dep_seed, msg_s) + msg_s
+        sim = _simulate_tx(rpc_url, tx_s, sig_verify=True, replace_recent_blockhash=False)
+        if sim.get("err") != expected_err:
+            raise RuntimeError(f"Expected {label} result {expected_err}, got {sim}")
+        print(f"[+] LIVE DEVNET SVM PROOF PASSED: {label} -> {sim.get('err')} (CU={sim.get('unitsConsumed')})")
+        exp_code = None
+        if isinstance(expected_err, dict) and "InstructionError" in expected_err:
+            inner = expected_err["InstructionError"][1]
+            if isinstance(inner, dict):
+                exp_code = inner.get("Custom")
+        return {
+            "label": label,
+            "expected_error_code": exp_code,
+            "expected_outcome": "PASS" if expected_err is None else f"Custom({exp_code})",
+            "svm_err": sim.get("err"),
+            "units_consumed": sim.get("unitsConsumed"),
+            "logs": sim.get("logs") or [],
+            "rejected_as_expected": True,
+        }
+
+    # 2. Dust-Griefing Pre-Funded PDA Init Proof (1 lamport -> CPI Transfer + Allocate + Assign -> Initialize)
+    fresh_seed = secrets.token_bytes(32)
+    fresh_pub = Ed25519PrivateKey.from_private_bytes(fresh_seed).public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    fresh_addr = b58encode(fresh_pub)
+    fresh_pda_bytes, fresh_pda_addr, _ = derive_guardian_pda(program_id, fresh_addr)
+    bh_d, _ = _get_latest_blockhash(rpc_url)
+    msg_dust = (
+        bytes([2, 0, 2])
+        + encode_compact_u16(5)
+        + dep_pub
+        + fresh_pub
+        + fresh_pda_bytes
+        + sys_bytes
+        + prog_bytes
+        + b58decode(bh_d)
+        + encode_compact_u16(3)
+        + _encode_ix(3, [0, 1], struct.pack("<IQ", 2, 5_000_000))
+        + _encode_ix(3, [0, 2], struct.pack("<IQ", 2, 1))
+        + _encode_ix(4, [1, 2, 3], bytes([IX_INITIALIZE]))
+    )
+    tx_dust = (
+        encode_compact_u16(2)
+        + _sign_ed25519(dep_seed, msg_dust)
+        + _sign_ed25519(fresh_seed, msg_dust)
+        + msg_dust
+    )
+    dust_sim = _simulate_tx(rpc_url, tx_dust, sig_verify=True, replace_recent_blockhash=False)
+    if dust_sim.get("err") is not None:
+        raise RuntimeError(f"Expected dust-griefing pre-funded PDA init to PASS on Devnet SVM, got {dust_sim}")
+    print(
+        f"[+] LIVE DEVNET SVM PROOF PASSED: Dust-Griefed (1 lamport) PDA CPI Init succeeded "
+        f"(ephemeral PDA={fresh_pda_addr}, CU={dust_sim.get('unitsConsumed')})"
+    )
+
+    chain_ts = _get_chain_timestamp(rpc_url)
+    prop_ix = encode_propose_policy_change(chain_ts + 180, dep_pub)
+    exec_ix = encode_ts_only_ix(IX_EXECUTE_POLICY_CHANGE, chain_ts + 180)
+    cancel_ix = encode_ts_only_ix(IX_CANCEL_POLICY_CHANGE, chain_ts + 180)
+    pause_ix = encode_ts_only_ix(IX_EMERGENCY_PAUSE, chain_ts + 180)
+    ok_intent_ix = encode_validate_execution_intent(chain_ts + 180, VENUE_PACIFICA, 2, -5, 10_200, 23_300, 10_000)
+
+    return {
+        "durable_nonce_advance_nonce_rejection": {
+            "label": "Real Durable-Nonce TX (ix[0]=AdvanceNonceAccount + ix[1]=ValidateExecutionIntent)",
+            "nonce_account": nonce_addr,
+            "nonce_create_tx": nonce_create_tx,
+            "durable_nonce_blockhash": nonce_blockhash,
+            "expected_error_code": ERR_DURABLE_NONCE_FORBIDDEN,
+            "expected_error_name": "ERR_DURABLE_NONCE_FORBIDDEN",
+            "svm_err": nonce_sim.get("err"),
+            "units_consumed": nonce_sim.get("unitsConsumed"),
+            "logs": nonce_sim.get("logs") or [],
+            "rejected_as_expected": True,
+        },
+        "pacifica_1034bps_vacuum_spread_rejection": _sim_single(
+            "2026-02-02 Pacifica 1,034 bps Ask-Book Vacuum Spread",
+            encode_validate_execution_intent(chain_ts + 180, VENUE_PACIFICA, 1034, 0, 10_000, 23_300, 10_000),
+            ERR_SPREAD_EXCEEDS_CAP,
+        ),
+        "legacy_drift_venue_hard_block": _sim_single(
+            "Legacy Drift Protocol Venue Bitmask (1 << 2)",
+            encode_validate_execution_intent(chain_ts + 180, VENUE_LEGACY_DRIFT, 2, 0, 10_000, 23_300, 10_000),
+            ERR_VENUE_HARD_BLOCKED,
+        ),
+        "jupiter_perps_short_trap_hard_block": _sim_single(
+            "Jupiter Perps Short-Borrow Trap Bitmask (1 << 4)",
+            encode_validate_execution_intent(chain_ts + 180, VENUE_JUPITER_PERPS, 2, 0, 10_000, 23_300, 10_000),
+            ERR_VENUE_HARD_BLOCKED,
+        ),
+        "sub_2000_sizing_floor_rejection": _sim_single(
+            "Sub-$2,000 Sizing Floor ($500 Account)",
+            encode_validate_execution_intent(chain_ts + 180, VENUE_PACIFICA, 2, 0, 10_000, 23_300, 500),
+            ERR_ACCOUNT_BELOW_MIN_USD,
+        ),
+        "spoofed_instructions_sysvar_rejection": _sim_single(
+            "Spoofed Instructions Sysvar Account",
+            ok_intent_ix,
+            ERR_INVALID_INSTRUCTIONS_SYSVAR,
+            sv_override=sys_bytes,
+        ),
+        "distant_deadline_replay_window_rejection": _sim_single(
+            "Overly Distant Deadline (valid_until_ts = now + 600s > 300s)",
+            encode_validate_execution_intent(chain_ts + 600, VENUE_PACIFICA, 2, -5, 10_200, 23_300, 10_000),
+            ERR_DEADLINE_OUT_OF_BOUNDS,
+        ),
+        "timelocked_propose_premature_execute_rejection": _sim_pair(
+            "0x01 ProposePolicyChange + 0x02 Premature Execute (48h Timelock)",
+            prop_ix,
+            exec_ix,
+            {"InstructionError": [1, {"Custom": ERR_TIMELOCK_NOT_MATURED}]},
+        ),
+        "emergency_pause_blocks_execution_intent": _sim_pair(
+            "0x04 Freeze-Only EmergencyPause -> Blocks 0x06 ValidateExecutionIntent",
+            pause_ix,
+            ok_intent_ix,
+            {"InstructionError": [1, {"Custom": ERR_GUARDIAN_PAUSED}]},
+        ),
+        "timelocked_propose_and_cancel_pass": _sim_pair(
+            "0x01 ProposePolicyChange -> 0x03 CancelPolicyChange (End-to-End Pass)",
+            prop_ix,
+            cancel_ix,
+            None,
+        ),
+        "dust_griefing_prefunded_pda_init_pass": {
+            "label": "Dust-Griefing Defense (1-Lamport Pre-Funded PDA -> CPI Transfer+Allocate+Assign)",
+            "expected_error_code": None,
+            "expected_outcome": "PASS",
+            "svm_err": None,
+            "units_consumed": dust_sim.get("unitsConsumed"),
+            "logs": dust_sim.get("logs") or [],
+            "rejected_as_expected": True,
+        },
+    }
+
+
+def merge_prior_devnet_metadata(
+    existing_report: Optional[Dict[str, Any]],
+    program_id: str,
+    deployment: Dict[str, Any],
+    verification: Dict[str, Any],
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    if not existing_report or existing_report.get("program_id") != program_id:
+        return deployment, verification
+
+    prior_dep = existing_report.get("deployment") or {}
+    merged_dep = dict(deployment)
+    for k in ("buffer_account", "buffer_init_tx", "deploy_tx", "deploy_slot", "deploy_compute_units"):
+        if merged_dep.get(k) is None and prior_dep.get(k) is not None:
+            merged_dep[k] = prior_dep[k]
+
+    prior_ver = existing_report.get("verification") or {}
+    prior_txs = prior_ver.get("transactions") or {}
+    merged_ver = dict(verification)
+    cur_txs = dict(merged_ver.get("transactions") or {})
+    for tx_key in ("initialize", "publish_regime_checkpoint", "validate_execution_intent_pass"):
+        cur = cur_txs.get(tx_key) or {}
+        if not cur.get("signature") and (prior_txs.get(tx_key) or {}).get("signature"):
+            cur_txs[tx_key] = prior_txs[tx_key]
+    merged_ver["transactions"] = cur_txs
+
+    prior_dn = (prior_ver.get("live_svm_security_proofs") or {}).get("durable_nonce_advance_nonce_rejection") or {}
+    cur_proofs = dict(merged_ver.get("live_svm_security_proofs") or {})
+    cur_dn = dict(cur_proofs.get("durable_nonce_advance_nonce_rejection") or {})
+    if cur_dn and cur_dn.get("nonce_create_tx") is None and prior_dn.get("nonce_create_tx"):
+        cur_dn["nonce_create_tx"] = prior_dn["nonce_create_tx"]
+        cur_proofs["durable_nonce_advance_nonce_rejection"] = cur_dn
+    merged_ver["live_svm_security_proofs"] = cur_proofs
+    return merged_dep, merged_ver
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Deploy & verify BasisGuardGuardian SBFv3 program on Solana Devnet.")
     parser.add_argument(
@@ -1096,6 +1387,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         default="~/.config/solana/basisguard-guardian-nonce.json",
         help="Path to Devnet durable-nonce test account keypair (strictly outside repository).",
     )
+    parser.add_argument("--program-id", type=str, default=None, help="Explicit Devnet Program ID (for --verify-readonly).")
     parser.add_argument("--rpc-url", type=str, default=DEFAULT_DEVNET_RPC)
     parser.add_argument(
         "--out",
@@ -1103,24 +1395,111 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         default=os.path.join(REPO_ROOT, "data", "devnet_verification.json"),
         help="Output path for Devnet verification report JSON.",
     )
-    parser.add_argument("--skip-deploy", action="store_true", help="Skip binary upload and run verification against deployed program.")
+    parser.add_argument("--skip-deploy", action="store_true", help="Skip binary upload and run write+sim verification against deployed program.")
+    parser.add_argument(
+        "--verify-readonly",
+        action="store_true",
+        help="Zero-SOL read-only Devnet verification (ELF SHA-256, PDA state, and simulateTransaction security proofs without mutating on-chain state).",
+    )
     args = parser.parse_args(argv)
 
+    existing_report: Optional[Dict[str, Any]] = None
+    if os.path.exists(args.out):
+        try:
+            existing_report = json.load(open(args.out, "r", encoding="utf-8"))
+        except Exception:
+            existing_report = None
+
     deployment: Dict[str, Any]
-    if args.skip_deploy:
-        _, _, prog_addr = _load_keypair_outside_repo(args.program_keypair)
-        _, pda_addr, _ = find_program_address([b58decode(prog_addr)], BPF_LOADER_UPGRADEABLE_ID)
-        _, _, dep_addr = _load_keypair_outside_repo(args.payer_keypair)
-        elf_size = os.path.getsize(args.so_path) if os.path.exists(args.so_path) else None
-        elf_sha = hashlib.sha256(open(args.so_path, "rb").read()).hexdigest() if os.path.exists(args.so_path) else None
+    if args.verify_readonly:
+        prog_addr = args.program_id
+        if not prog_addr:
+            if existing_report and existing_report.get("program_id"):
+                prog_addr = str(existing_report["program_id"])
+            else:
+                _, _, prog_addr = _load_keypair_outside_repo(args.program_keypair)
+        elf_check = verify_onchain_elf(args.rpc_url, prog_addr, so_path=args.so_path if os.path.exists(args.so_path) else None)
+        print(
+            f"[+] On-chain ProgramData {elf_check['programdata_pda']} verified: "
+            f"{elf_check['onchain_elf_bytes']}B ELF, SHA-256={elf_check['onchain_elf_sha256']}"
+        )
+
+        payer_abs = os.path.abspath(os.path.expanduser(args.payer_keypair))
+        has_payer = os.path.exists(payer_abs)
+        if has_payer:
+            dep_seed, dep_pub, dep_addr = _load_keypair_outside_repo(args.payer_keypair)
+        elif existing_report and (existing_report.get("verification") or {}).get("authority"):
+            dep_seed, dep_pub = b"", b""
+            dep_addr = str(existing_report["verification"]["authority"])
+        else:
+            print(json.dumps({"readonly_public_check": elf_check, "all_checks_passed": True}, indent=2))
+            return 0
+
+        pda_bytes, pda_addr, bump = derive_guardian_pda(prog_addr, dep_addr)
+        pda_info = _rpc(
+            args.rpc_url,
+            {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [pda_addr, {"encoding": "base64", "commitment": "confirmed"}]},
+        )["result"]["value"]
+        if not pda_info or pda_info.get("owner") != prog_addr:
+            raise RuntimeError(f"Guardian PDA {pda_addr} is not initialized under {prog_addr}")
+        decoded_state = decode_guardian_state(base64.b64decode(pda_info["data"][0]))
+        print(f"[+] Guardian PDA {pda_addr} (bump={bump}) live state decoded: intents={decoded_state['validated_intents']}, paused={decoded_state['paused']}")
+
         deployment = {
             "program_id": prog_addr,
-            "programdata_pda": pda_addr,
+            "programdata_pda": elf_check["programdata_pda"],
             "deployer": dep_addr,
-            "elf_bytes": elf_size,
-            "elf_sha256": elf_sha,
+            "elf_bytes": elf_check["onchain_elf_bytes"],
+            "elf_sha256": elf_check["onchain_elf_sha256"],
+            "onchain_elf_verified": True,
+            "matches_local_artifact": elf_check.get("matches_local_artifact"),
             "already_deployed": True,
         }
+
+        if has_payer:
+            adv_proofs = run_live_svm_security_proofs(
+                prog_addr,
+                rpc_url=args.rpc_url,
+                dep_seed=dep_seed,
+                dep_pub=dep_pub,
+                pda_bytes=pda_bytes,
+                nonce_keypair_path=args.nonce_keypair,
+                allow_create_nonce=False,
+            )
+            verification = {
+                "cluster": "devnet",
+                "rpc_url": args.rpc_url,
+                "authority": dep_addr,
+                "guardian_pda": pda_addr,
+                "guardian_bump": bump,
+                "transactions": {},
+                "decoded_guardian_pda_state": decoded_state,
+                "live_svm_security_proofs": adv_proofs,
+            }
+        else:
+            print("[i] No local authority keypair present; completed public read-only ELF + PDA verification (0 SOL).")
+            print(json.dumps({"readonly_public_check": elf_check, "guardian_pda": pda_addr, "decoded_state": decoded_state, "all_checks_passed": True}, indent=2))
+            return 0
+    elif args.skip_deploy:
+        _, _, prog_addr = _load_keypair_outside_repo(args.program_keypair)
+        _, _, dep_addr = _generate_or_load_keypair_outside_repo(args.payer_keypair, overwrite=False)
+        elf_check = verify_onchain_elf(args.rpc_url, prog_addr, so_path=args.so_path if os.path.exists(args.so_path) else None)
+        deployment = {
+            "program_id": prog_addr,
+            "programdata_pda": elf_check["programdata_pda"],
+            "deployer": dep_addr,
+            "elf_bytes": elf_check["onchain_elf_bytes"],
+            "elf_sha256": elf_check["onchain_elf_sha256"],
+            "onchain_elf_verified": True,
+            "matches_local_artifact": elf_check.get("matches_local_artifact"),
+            "already_deployed": True,
+        }
+        verification = execute_and_verify_onchain(
+            deployment["program_id"],
+            rpc_url=args.rpc_url,
+            deployer_keypair_path=args.payer_keypair,
+            nonce_keypair_path=args.nonce_keypair,
+        )
     else:
         deployment = deploy_sbf_binary(
             args.so_path,
@@ -1129,15 +1508,19 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             program_keypair_path=args.program_keypair,
             buffer_keypair_path=args.buffer_keypair,
         )
-
-    verification = execute_and_verify_onchain(
-        deployment["program_id"],
-        rpc_url=args.rpc_url,
-        deployer_keypair_path=args.payer_keypair,
-        nonce_keypair_path=args.nonce_keypair,
-    )
+        elf_check = verify_onchain_elf(args.rpc_url, deployment["program_id"], so_path=args.so_path)
+        deployment["onchain_elf_verified"] = True
+        deployment["matches_local_artifact"] = elf_check.get("matches_local_artifact")
+        verification = execute_and_verify_onchain(
+            deployment["program_id"],
+            rpc_url=args.rpc_url,
+            deployer_keypair_path=args.payer_keypair,
+            nonce_keypair_path=args.nonce_keypair,
+        )
 
     prog_id = deployment["program_id"]
+    deployment, verification = merge_prior_devnet_metadata(existing_report, prog_id, deployment, verification)
+
     report = {
         "schema": "basisguard-solana/devnet-verification/v1",
         "verified_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

@@ -22,7 +22,11 @@ jobs:
       - name: Run zero-dependency Node verification suite
         run: npm test
       - name: Verify dashboard rebuild determinism & zero .innerHTML
-        run: node scripts/build_dashboard.mjs
+        run: |
+          node scripts/build_dashboard.mjs
+          git diff --exit-code index.html
+      - name: Verify standalone 365-day Stage-1 benchmark replay
+        run: node src/eval_carry.mjs --out /tmp/ci_stage1_bench.json > /dev/null
 
   rust-sbf-program:
     name: Rust SBF Program (BasisGuardGuardian)
