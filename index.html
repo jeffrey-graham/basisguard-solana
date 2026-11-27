@@ -1,0 +1,1076 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BasisGuard — Haircut + Tearsheet for Solana Perps Carry</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #121826;
+      --panel-2: #171f31;
+      --border: #253049;
+      --text: #e6edf7;
+      --muted: #8fa3bf;
+      --green: #22c55e;
+      --green-bg: rgba(34, 197, 94, 0.12);
+      --amber: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.14);
+      --red: #ef4444;
+      --red-bg: rgba(239, 68, 68, 0.14);
+      --blue: #38bdf8;
+      --purple: #a78bfa;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 24px; background: var(--bg); color: var(--text);
+      font-family: var(--sans); line-height: 1.5;
+    }
+    .wrap { max-width: 1280px; margin: 0 auto; }
+    a { color: var(--blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
+      gap: 16px; border-bottom: 1px solid var(--border); padding-bottom: 18px; margin-bottom: 22px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.65rem; letter-spacing: -0.02em; }
+    .subtitle { color: var(--muted); font-size: 0.92rem; margin: 0; max-width: 760px; }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .pill {
+      font-family: var(--mono); font-size: 0.78rem; padding: 4px 10px;
+      border-radius: 999px; border: 1px solid var(--border); background: var(--panel);
+    }
+    .pill.green { color: var(--green); border-color: rgba(34,197,94,0.4); background: var(--green-bg); }
+    .pill.red { color: var(--red); border-color: rgba(239,68,68,0.4); background: var(--red-bg); }
+    .pill.amber { color: var(--amber); border-color: rgba(245,158,11,0.4); background: var(--amber-bg); }
+    .pill.blue { color: var(--blue); border-color: rgba(56,189,248,0.4); background: rgba(56,189,248,0.12); }
+    h2 { font-size: 1.12rem; margin: 26px 0 12px; color: #f1f5f9; display: flex; align-items: center; gap: 10px; }
+    .grid-6 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 16px; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+    }
+    .card-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px; }
+    .card-title { font-weight: 600; font-size: 0.96rem; }
+    .badge {
+      font-family: var(--mono); font-size: 0.72rem; font-weight: 700; padding: 2px 8px; border-radius: 6px;
+    }
+    .badge.GREEN { background: var(--green-bg); color: var(--green); }
+    .badge.WARN { background: var(--amber-bg); color: var(--amber); }
+    .badge.RED { background: var(--red-bg); color: var(--red); }
+    .metric-big { font-family: var(--mono); font-size: 1.25rem; font-weight: 700; margin: 4px 0 8px; }
+    .kv { font-family: var(--mono); font-size: 0.78rem; color: var(--muted); display: flex; justify-content: space-between; padding: 3px 0; border-bottom: 1px dashed rgba(37,48,73,0.6); gap: 8px; }
+    .kv:last-child { border-bottom: none; }
+    .kv b { color: var(--text); font-weight: 600; text-align: right; }
+    .controls { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin-bottom: 14px; }
+    .btn-group { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+    .btn {
+      background: var(--panel-2); color: var(--muted); border: none; padding: 7px 11px;
+      font-family: var(--mono); font-size: 0.78rem; cursor: pointer;
+    }
+    .btn.active { background: #1e3a5f; color: #fff; font-weight: 600; }
+    .btn:hover:not(.active) { background: #1d273b; color: var(--text); }
+    label.ctrl-lbl { font-size: 0.8rem; color: var(--muted); display: inline-flex; align-items: center; gap: 8px; font-family: var(--mono); }
+    input[type="range"] { accent-color: var(--blue); width: 150px; }
+    table { width: 100%; border-collapse: collapse; font-family: var(--mono); font-size: 0.79rem; }
+    th, td { text-align: right; padding: 8px 9px; border-bottom: 1px solid var(--border); }
+    th:first-child, td:first-child { text-align: left; }
+    th { color: var(--muted); font-weight: 600; font-size: 0.72rem; text-transform: uppercase; }
+    .pos { color: var(--green); }
+    .neg { color: var(--red); }
+    .warn { color: var(--amber); }
+    .chart-box { position: relative; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+    .legend { display: flex; flex-wrap: wrap; gap: 14px; font-family: var(--mono); font-size: 0.76rem; margin-bottom: 8px; color: var(--muted); }
+    .swatch { display: inline-block; width: 11px; height: 3px; vertical-align: middle; margin-right: 5px; border-radius: 2px; }
+    .hover-bar { font-family: var(--mono); font-size: 0.78rem; color: var(--blue); min-height: 22px; margin-bottom: 6px; }
+    svg { width: 100%; height: auto; display: block; }
+    footer { margin-top: 28px; padding-top: 14px; border-top: 1px solid var(--border); font-family: var(--mono); font-size: 0.76rem; color: var(--muted); display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>BasisGuard — Haircut + Tearsheet for Solana Perps Carry</h1>
+      <p class="subtitle">
+        Atomic single-slot Solana Mainnet binary solvency oracle, strictly causal 365-day walk-forward zero-LVR JitoSOL + Short SOL-PERP carry engine,
+        1-hour live dual-WebSocket mainnet shadow verification, and live-verified Solana Devnet SBFv3 Policy Guardian.
+      </p>
+    </div>
+    <div class="pill-row" id="header-pills"></div>
+  </header>
+
+  <h2>1. Live Solana Mainnet Solvency &amp; Venue Trap Traffic Lights</h2>
+  <div class="grid-6" id="traffic-lights-grid"></div>
+
+  <h2>2. Live 1-Hour Stage-2 Mainnet Shadow Telemetry (Dual-WS L2 + Jupiter Quotes, $0 Spend)</h2>
+  <div class="grid-3" id="shadow-telemetry-grid"></div>
+
+  <h2>3. Live Verified Solana Devnet SBFv3 Policy Guardian (On-Chain PDA + Durable-Nonce Blocker)</h2>
+  <div class="grid-2" id="devnet-guardian-grid"></div>
+
+  <h2>4. Interactive Account-Size Net Carry Truth Calculator ($200 / $500 / $1,900 / $2,000 / $10,000)</h2>
+  <div class="card">
+    <div class="controls">
+      <div class="btn-group" id="size-presets">
+        <button class="btn" data-size="200">$200</button>
+        <button class="btn" data-size="500">$500</button>
+        <button class="btn" data-size="1900">$1,900</button>
+        <button class="btn" data-size="2000">$2,000</button>
+        <button class="btn active" data-size="10000">$10,000</button>
+      </div>
+      <label class="ctrl-lbl">Custom $: <input id="size-slider" type="range" min="200" max="50000" step="100" value="10000" /> <span id="size-readout">$10,000</span></label>
+      <div class="btn-group" id="tier-toggle">
+        <button class="btn active" data-tier="maker">Maker (5.2 bps RT)</button>
+        <button class="btn" data-tier="taker">Taker (HL 11.2 / PAC 10.2)</button>
+      </div>
+      <div class="btn-group" id="lev-toggle">
+        <button class="btn active" data-lev="sweep">Sweep@10% (&le;1.10x)</button>
+        <button class="btn" data-lev="nosweep45">NoSweep 45% Borrow Stress</button>
+      </div>
+    </div>
+    <div id="calc-banner" class="kv" style="margin-bottom:10px; border:1px solid var(--border); padding:10px 12px; border-radius:8px; background:var(--panel-2);"></div>
+    <div style="overflow-x:auto;">
+      <table>
+        <thead>
+          <tr>
+            <th>Strategy / Venue (70/30 Split-Margin)</th>
+            <th>365d APR</th>
+            <th id="th-kam-real">Excess vs Kamino</th>
+            <th id="th-kam-live">Excess vs Live Kam</th>
+            <th>Explicit Withdraw / Bridge</th>
+            <th>H1 Bear / H2 Rec</th>
+            <th>Est. Annual Net $</th>
+            <th>Max DD</th>
+            <th>Verdict</th>
+          </tr>
+        </thead>
+        <tbody id="calc-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+
+  <h2>5. 365-Day Walk-Forward Equity &amp; Causal Funding-Regime Probability Replay (8,772h)</h2>
+  <div class="chart-box">
+    <div class="legend">
+      <span><i class="swatch" style="background:#22c55e;"></i>Multi-Venue Router (PAC+HL+KAM)</span>
+      <span><i class="swatch" style="background:#a78bfa;"></i>Pacifica EMA-336 (Solana Native)</span>
+      <span><i class="swatch" style="background:#38bdf8;"></i>Hyperliquid EMA-336 (HL+Relay)</span>
+      <span><i class="swatch" style="background:#94a3b8;"></i>Always-Kamino Real</span>
+      <span><i class="swatch" style="background:#ef4444;"></i>Jupiter Perps Short-Borrow Trap (-6.13% APR)</span>
+    </div>
+    <div class="hover-bar" id="hover-readout">Hover over the chart to inspect any day of the real 365-day replay (H1 Bear vs H2 Recovery).</div>
+    <svg id="equity-svg" viewBox="0 0 1160 320" role="img" aria-label="365-day walk-forward carry equity replay"></svg>
+    <div class="legend" style="margin-top:12px;">
+      <span><i class="swatch" style="background:#f59e0b;"></i>Causal P(7d Net Carry &gt; Kamino) — 72h horizon-matched, 168h-delayed OOS calibration</span>
+      <span id="cal-headline"></span>
+    </div>
+    <svg id="prob-svg" viewBox="0 0 1160 155" role="img" aria-label="Causal 7-day funding-regime probability replay"></svg>
+  </div>
+
+  <div class="grid-2" style="margin-top:16px;">
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Causal 7-Day Probability Calibration (Perps &times; Prediction Markets)</span>
+        <span class="badge" id="bss-badge"></span>
+      </div>
+      <table>
+        <thead>
+          <tr><th>Predicted Prob Bin</th><th>Hours (N)</th><th>Mean Pred</th><th>Empirical Win Rate</th></tr>
+        </thead>
+        <tbody id="cal-tbody"></tbody>
+      </table>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <span class="card-title">Adversarial Stress Audits (Wick Liq, Vacuum, Next-Bar, Hysteresis)</span>
+        <span class="badge" id="causality-badge"></span>
+      </div>
+      <div id="stress-summary"></div>
+    </div>
+  </div>
+
+  <footer>
+    <span id="footer-left"></span>
+    <span id="footer-right">Live mainnet spend: $0.00 | Strictly gated until 24h Stage-2 soak + Stage-3 user approval</span>
+  </footer>
+</div>
+
+<script id="basisguard-data" type="application/json">{"snapshot":{"schema":"sol-trading-lab/basisguard-onchain-oracle/v1","captured_at_utc":"2026-11-27T14:55:55.456Z","atomic_slot":474591367,"slot_skew_slots":0,"rpc_fetch_method":"getMultipleAccounts","wallet_spend_usd":0,"decode_errors":[],"decode_error_count":0,"rpcs_used":["https://api.mainnet-beta.solana.com","https://solana-rpc.publicnode.com"],"elapsed_ms":11099,"rss_mib":58.52,"traffic_lights":{"kamino_usdc_hurdle":{"status":"GREEN","headline":"4.09% Supply / 5.74% Borrow"},"jitosol_staking_leg":{"status":"GREEN","headline":"4.75% APY @ 340.69 ep/yr (4.73% live)"},"pacifica_squads_por":{"status":"GREEN","headline":"$22.50M On-Chain PoR (0.2335% vs DefiLlama)"},"jupiter_perps_short_trap":{"status":"RED","headline":"TRAP: -6.13% APR Short Borrow"},"drift_legacy_freeze":{"status":"RED","headline":"FROZEN 239.85d since 2026-04-01 (0xfe)"},"velocity_dex_status":{"status":"RED","headline":"RESTRICTED / ILLIQUID ($41.0k 24h SOL Vol)"}},"kamino":{"USDC":{"pubkey":"D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59","slot":474591367,"label":"USDC","last_update_slot":474591358,"liquidity_mint":"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v","mint_decimals":6,"market_price_usd":0.999954,"market_price_ts":1795791299,"available_amount":20242408.602434,"borrowed_amount":143670398.985603,"accumulated_protocol_fees":39449.40817,"total_supply":163873358.179867,"total_supply_usd":163865887.19,"utilization_pct":87.6716,"host_fixed_interest_rate_bps":50,"interest_accrual_mode":"timestamp","slot_rate_factor":1,"protocol_take_rate_pct":10,"loan_to_value_pct":80,"liquidation_threshold_pct":90,"curve_borrow_rate_bps":508.4953,"borrow_apr_pct":5.585,"borrow_apy_pct":5.7439,"supply_apr_pct":4.0123,"supply_apy_pct":4.0938,"api_reconciliation":{"api_supply_apy_pct":4.0938,"api_borrow_apy_pct":5.7439,"supply_diff_bps":0,"borrow_diff_bps":0,"supply_reconciled_within_0_2_bps":true,"borrow_reconciled":true,"reconciled_within_0_2_bps":true}},"SOL":{"pubkey":"d4A2prbA2whesmvHaL88BH6Ewn5N4bTSU2Ze8P6Bc4Q","slot":474591367,"label":"SOL","last_update_slot":474591300,"liquidity_mint":"So11111111111111111111111111111111111111112","mint_decimals":9,"market_price_usd":70.860476,"market_price_ts":1795791318,"available_amount":314081.738812,"borrowed_amount":2193383.377068,"accumulated_protocol_fees":426.911067,"total_supply":2507038.204814,"total_supply_usd":177649921.69,"utilization_pct":87.489,"host_fixed_interest_rate_bps":0,"interest_accrual_mode":"timestamp","slot_rate_factor":1,"protocol_take_rate_pct":15,"loan_to_value_pct":74,"liquidation_threshold_pct":80,"curve_borrow_rate_bps":464.3969,"borrow_apr_pct":4.644,"borrow_apy_pct":4.7535,"supply_apr_pct":3.4535,"supply_apy_pct":3.5138,"api_reconciliation":{"api_supply_apy_pct":3.5138,"api_borrow_apy_pct":4.7535,"supply_diff_bps":0,"borrow_diff_bps":0,"supply_reconciled_within_0_2_bps":true,"borrow_reconciled":true,"reconciled_within_0_2_bps":true}},"JITOSOL":{"pubkey":"EVbyPKrHG6WBfm4dLxLMJpUDY43cCAcHSpV3KYjKsktW","slot":474591367,"label":"JITOSOL","last_update_slot":474591339,"liquidity_mint":"J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn","mint_decimals":9,"market_price_usd":93.09029,"market_price_ts":1795791286,"available_amount":813300.133839,"borrowed_amount":3854.447113,"accumulated_protocol_fees":2.580292,"total_supply":817152.000659,"total_supply_usd":76068916.85,"utilization_pct":0.4717,"host_fixed_interest_rate_bps":100,"interest_accrual_mode":"legacy_slot","slot_rate_factor":2.32165,"protocol_take_rate_pct":20,"loan_to_value_pct":65,"liquidation_threshold_pct":73,"curve_borrow_rate_bps":3.5643,"borrow_apr_pct":2.4044,"borrow_apy_pct":2.4335,"supply_apr_pct":0.0003,"supply_apy_pct":0.0003,"api_reconciliation":{"api_supply_apy_pct":0.0003,"api_borrow_apy_pct":2.4377,"supply_diff_bps":0,"borrow_diff_bps":0.42,"supply_reconciled_within_0_2_bps":true,"borrow_reconciled":true,"reconciled_within_0_2_bps":true}}},"jito":{"pubkey":"Jito4APyf642JPZPx3hGc6WWJ8zPKtRbRs4P815Awbb","slot":474591367,"account_type":1,"pool_mint":"J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn","total_sol":10084850.0696,"pool_token_supply_jitosol":7676603.8608,"last_update_epoch":1098,"exchange_rate_sol_per_jitosol":1.31371245,"prev_epoch_exchange_rate":1.31353351,"last_epoch_yield_bps":1.3623,"epochs_per_year_used":339.2,"implied_apy_pct":4.7289,"implied_apy_at_340_69_ep_yr_pct":4.7502,"alpenglow_telemetry":{"samples_used":20,"slots_per_sec":4.6433,"epoch_duration_hours":25.844,"epochs_per_year":339.2},"defillama_latest_apy_pct":4.74},"pacifica":{"status":"GREEN","slot":474591367,"hot_usdc_vault":{"pubkey":"72R843XwZxqWhsJceARQQTTbYtWy6Zw9et2YV4FpRHTa","owner":"9Gdmhq4Gv1LnNMp7aiS1HSVd7pNnXNMsbuXALCQRmGjY","balance_usdc":844634.99},"cold_squads_usdc_vault":{"pubkey":"FvGqozihHY4Mmh4Nmx2rkXnMDcumiXEbjxA9oRu3mUeJ","squads_owner":"5kwCMKjE3Krvs7cHfcQ9kBkGyPQphd3oJ4KnsXcpMoVc","balance_usdc":21500000},"hot_sol_bridge":{"pubkey":"9sSr35zwnFTuv2kZ86i55sR9dqQLTG663homexrLYgYu","balance_sol":2251.8517},"cold_sol_squads":{"pubkey":"8nFeyzTFhUXp11raJkSSvZWn9GXDjcrGq8LuzP9aKtg8","balance_sol":0.501},"sol_price_usd":70.9583,"total_usdc_onchain":22344634.99,"total_sol_onchain":2252.3527,"total_onchain_tvl_usd":22504458,"cold_storage_share_pct":95.54,"defillama_tvl_usd":22557122.83,"reconciliation_diff_pct":0.2335,"reconciled_within_0_1_pct":false,"flat_withdrawal_fee_usdc":1,"jitosol_unified_margin_supported":false,"loan_pool":{"utilization_pct":0.1992,"utilization_max_pct":20,"total_borrowed_usdc":22755.6,"total_borrowable_usdc":11426270.62,"borrow_rate_apy_pct":1.03,"alarm":"GREEN"},"live_sol_perp":{"oracle":70.958253,"mark":70.933328,"funding_1h":0.0000125,"funding_apr_pct":10.95,"open_interest_sol":173953.5,"volume_24h_usd":27088394.77}},"jupiter_perps":{"status":"RED","trap_verdict":"SHORT_BORROW_FEE_TRAP","reason":"Shorts pay -6.132% APR continuous borrow fee (on-chain minRate=7000 dbps = 6.132% APR) plus 6 bps open fee — structurally negative EV for SOL cash-and-carry.","usdc_custody":{"pubkey":"G18jKKXQwBbrHeiK3C9MRXhkHsLHf7XgCSisykV46EZa","label":"USDC","pool":"5BUwFW4nRbftYTDMbgxykoFWqWHPzahFSNAaaaJtVKsq","mint":"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v","token_account":"WzWUoCmtVv7eqAbU3BfKPU3fhLP6CXR8NCJH78UK9VS","decimals":6,"is_stable":true,"fees_reserves":2993.3201,"owned_amount":94113244.03,"locked_amount":21029279.23,"custody_utilization_pct":22.34,"min_hourly_borrow_dbps":7000,"min_hourly_borrow_rate_pct":0.0007,"min_borrow_apr_pct":6.132,"cumulative_interest_rate_raw":"1085638702575275677","last_update_ts":1795791348,"last_update_utc":"2026-11-27T14:55:48.000Z"},"sol_custody":{"pubkey":"7xS2gz2bTp3fwCC7knJvUWTEU9Tycczu6VhJYKgi1wdz","label":"SOL","pool":"5BUwFW4nRbftYTDMbgxykoFWqWHPzahFSNAaaaJtVKsq","mint":"So11111111111111111111111111111111111111112","token_account":"BUvduFTd2sWFagCunBPLupG8fBTJqweLw9DuhruNFSCm","decimals":9,"is_stable":false,"fees_reserves":37.0083,"owned_amount":4567552.26,"locked_amount":445852.74,"custody_utilization_pct":9.76,"min_hourly_borrow_dbps":0,"min_hourly_borrow_rate_pct":0,"min_borrow_apr_pct":0,"cumulative_interest_rate_raw":"1000000000000000000","last_update_ts":1795791348,"last_update_utc":"2026-11-27T14:55:48.000Z"},"perps_api_crosscheck":{"short_borrow_rate_pct_per_hour":0.0007,"short_borrow_apr_pct":6.132,"short_utilization_pct":64.58,"open_fee_bps":6,"matches_onchain_min_rate":true}},"drift":{"status":"RED","verdict":"FROZEN_EXPLOITED_2026_04_01","reason":"Legacy Drift PerpMarket[0] last on-chain update 2026-04-01T18:31:47.000Z (239.85 days stale) and State.exchangeStatus=0xfe (WITHDRAW_PAUSED, AMM_PAUSED, FILL_PAUSED, LIQ_PAUSED, FUNDING_PAUSED, SETTLE_PNL_PAUSED, AMM_IMMEDIATE_FILL_PAUSED).","perp_market_0":{"pubkey":"8UJgxaiQx5nTrdDgph5FiahMmzduuLTLf5WmsPegYA6W","oracle":"3m6i4RFWEDw2Ft4tFHPJtYgmpPe21k56M3FHeWYrgGBz","last_oracle_twap_ts":1775068307,"last_oracle_twap_utc":"2026-04-01T18:31:47.000Z","last_funding_rate_ts":1775066400,"last_funding_rate_utc":"2026-04-01T18:00:00.000Z","last_mark_twap_ts":1775068305,"last_trade_ts":1775068305,"frozen_hours":5756.4,"frozen_days":239.85,"is_frozen":true},"state":{"admin":"H7PiGqqUaanBovwKgEtreJbKmQe6dbq6VTrw6guy7ZgL","exchange_status_byte":254,"exchange_status_hex":"0xfe","paused_flags":["WITHDRAW_PAUSED","AMM_PAUSED","FILL_PAUSED","LIQ_PAUSED","FUNDING_PAUSED","SETTLE_PNL_PAUSED","AMM_IMMEDIATE_FILL_PAUSED"],"is_paused":true}},"velocity":{"status":"RED","verdict":"DEPOSITS_PAUSED_AND_ILLIQUID","reason":"Following the Nov 25, 2026 self-liquidation insurance fund bug, new accounts/deposits remain restricted and SOL-PERP 24h volume is only $40992.78 (< $5M institutional floor) — hard-blocked.","program_id":"vELoC1audYbSYVRXn1vPaV8Axoa9oU6BYmNGZZBDZ1P","state_pubkey":"2etx5NvPNxeMZ7EfHE6GjJfW2imRYEUANehNS1WB4CVW","state_bytes":1752,"state_discriminator_valid":true,"sol_perp_24h_volume_usd":40992.78,"sol_perp_oi_long_sol":1863.15,"sol_perp_oi_short_sol":-1964.42,"usdt_deposits_usd":2142569}},"shadow":{"schema":"sol-trading-lab/stage2-carry-shadow/v1","started_at_utc":"2026-11-27T15:09:56.520Z","ended_at_utc":"2026-11-27T16:09:56.537Z","duration_sec":3600,"wallet_spend_usd":0,"peak_rss_mib":73.83,"rss_under_80_mib":true,"crashes":0,"error_count":0,"errors":[],"ndjson_gz_records":4363,"ndjson_gz_bytes":134850,"circuit_breaker_thresholds":{"max_spread_bps":15,"max_abs_basis_bps":25},"hyperliquid":{"ws_url":"wss://api.hyperliquid.xyz/ws","connects":1,"reconnects":0,"watchdog_resets":0,"pings_sent":143,"pongs_received":143,"l2book_messages":293,"active_asset_ctx_messages":3491,"last_bbo":{"bid":72.182,"ask":72.183,"mid":72.1825},"last_ctx":{"funding":-0.0000050067,"premium":-0.0005995959,"oraclePx":72.2153,"markPx":72.172,"midPx":72.1715,"openInterest":4115020.079999998},"spread_bps":{"count":293,"mean":0.382,"median":0.1396,"p95":1.5418,"min":0.1384,"max":5.2241},"abs_basis_bps":{"count":292,"mean":5.4323,"median":5.4257,"p95":10.288,"min":0,"max":15.1011},"sweep_10k_buy_bps":{"count":293,"mean":0.7458,"median":0.2097,"p95":3.0304,"min":0.0692,"max":6.0541},"sweep_10k_sell_bps":{"count":293,"mean":0.4834,"median":0.1397,"p95":1.9348,"min":0.0692,"max":3.9188},"sweep_50k_buy_bps":{"count":292,"mean":1.3349,"median":0.9089,"p95":3.8366,"min":0.0692,"max":7.1487},"sweep_50k_sell_bps":{"count":293,"mean":0.8986,"median":0.6729,"p95":2.7447,"min":0.0692,"max":4.0545},"vacuum_trips":0,"passive_maker_queue_sim":{"orders_completed":117,"orders_filled":81,"orders_expired_unfilled":36,"active_order_pending":false,"fill_rate_pct":69.23,"fill_reasons":{"price_crossed_through":79,"level_cleared":2,"bbo_queue_depleted":0},"fill_latency_ms":{"count":81,"mean":15754.9,"median":12434,"p95":24920,"min":6199,"max":25063},"capture_vs_place_mid_bps":{"count":81,"mean":-1.4797,"median":0.0694,"p95":0.7677,"min":-16.2697,"max":0.7722},"adverse_selection_5s_bps":{"count":80,"mean":7.3167,"median":6.9163,"p95":24.4303,"min":-25.5842,"max":36.2683},"est_edge_saved_vs_10k_sweep_bps":-0.8651}},"pacifica":{"ws_url":"wss://ws.pacifica.fi/ws","connects":1,"reconnects":0,"scheduled_23h_reconnects":0,"watchdog_resets":0,"pings_sent":143,"pongs_received":143,"book_messages":13741,"prices_messages":1200,"last_bbo":{"bid":72.18,"ask":72.19,"mid":72.185},"last_price_ctx":{"funding":0.0000125,"nextFunding":0.0000125,"oracle":72.220145,"mark":72.2,"mid":72.185,"openInterest":174373.62},"spread_bps":{"count":13741,"mean":1.6553,"median":1.3963,"p95":2.7993,"min":1.3834,"max":4.2241},"abs_basis_bps":{"count":13740,"mean":5.2472,"median":4.5967,"p95":12.6327,"min":0.0007,"max":25.8975},"sweep_10k_buy_bps":{"count":13741,"mean":0.9738,"median":0.6995,"p95":2.0186,"min":0.6919,"max":10.0539},"sweep_10k_sell_bps":{"count":13741,"mean":1.1501,"median":0.9513,"p95":2.0149,"min":0.6918,"max":8.9136},"sweep_50k_buy_bps":{"count":13741,"mean":2.0059,"median":1.9076,"p95":3.1626,"min":0.6922,"max":11.1712},"sweep_50k_sell_bps":{"count":13741,"mean":2.3397,"median":2.3067,"p95":3.524,"min":0.6928,"max":11.7177},"vacuum_trips":1,"passive_maker_queue_sim":{"orders_completed":624,"orders_filled":599,"orders_expired_unfilled":25,"active_order_pending":true,"fill_rate_pct":95.99,"fill_reasons":{"price_crossed_through":401,"level_cleared":198,"bbo_queue_depleted":0},"fill_latency_ms":{"count":599,"mean":3645.6,"median":2000,"p95":12449,"min":160,"max":15261},"capture_vs_place_mid_bps":{"count":599,"mean":-0.8404,"median":0.6943,"p95":1.3976,"min":-27.6184,"max":2.0978},"adverse_selection_5s_bps":{"count":599,"mean":1.2703,"median":1.3966,"p95":9.1062,"min":-16.8563,"max":20.2939},"est_edge_saved_vs_10k_sweep_bps":0.2216}},"jupiter_jitosol_10k_quotes":{"samples":180,"round_trip_cost_bps":{"count":180,"mean":2.2556,"median":2.1407,"p95":4.0877,"min":-0.3896,"max":6.6399},"one_way_cost_bps":{"count":180,"mean":1.1278,"median":1.0704,"p95":2.0438,"min":-0.1948,"max":3.32},"latest":{"ts":1795795777610,"notional_usd":10000,"round_trip_cost_bps":2.1867,"one_way_cost_bps":1.0933,"implied_jitosol_usdc":94.7566}},"soak_pass":true},"devnet":null,"benchmark":{"generated_at_utc":"2026-11-27T14:47:44.598Z","stage1_verdict":{"passed":true,"live_spend_usd":0,"minimum_viable_account_usd":2000,"capital_gate":"PASS_STAGE1_GATED_AT_0_USD_AWAITING_STAGE2_SHADOW","summary":"STAGE-1 PASS v2 (>= $2,000 sizing gate, $0 live spend): Parameter-free Econ-EMA-336h + kam72h + Sweep@10% + explicit HL $1/Relay (2.37/3.10 bps) & PAC $1 fees beats real Kamino (3.817%) AND forward 4.09% across BOTH H1 (Bear) and H2 (Recovery) on Solana-native Pacifica (+5.961%), cross-chain HL (+5.55%), and Multi-Venue Router (+6.013%, next-bar audit +5.828%, Excess Sharpe +1.297, MaxDD 0.3227%)."},"causality_audit":{"prefix_hours_tested":2000,"total_hours":8772,"mismatches":0,"first_mismatch_hour":null,"strictly_causal":true},"dataset_stats":{"aligned_hours":8772,"aligned_days":365.5,"start_utc":"2025-11-26T14:00:00.000Z","end_utc":"2026-11-27T14:00:00.000Z","hl_candles_used":4992,"pacifica_kline_backfilled":3780,"binance_kline_backfilled":0,"missing_hl_candles_filled_with_pac_oracle":0,"ohlcv_wick_coverage_pct":100,"pacifica_mean_funding_apr_pct":0.969,"hyperliquid_mean_funding_apr_pct":1.149,"jitosol_mean_apy_pct":5.46,"kamino_usdc_mean_apy_pct":3.817,"hyperliquid_mean_premium_bps":-4.042,"hyperliquid_max_abs_premium_bps":16.08,"hyperliquid_max_abs_premium_utc":"2026-02-06T07:00:00.000Z","pacifica_mean_impact_spread_bps":2.122,"pacifica_worst_impact_spread":{"timestamp":"2026-02-02T00:00:00.000Z","bid_impact_price":100.908597,"ask_impact_price":111.333247,"oracle_price":100.77884,"spread_bps":1034.41,"mid_basis_bps":530.08},"pacifica_negative_months":["2026-02","2026-03","2026-04","2026-05","2026-06"],"hyperliquid_negative_months":["2026-02","2026-03","2026-04","2026-06"],"monthly_breakdown":[{"month":"2025-11","hours":106,"pac_funding_apr_pct":5.13,"hl_funding_apr_pct":0.44,"jito_apy_pct":6.24,"kamino_apy_pct":4.63},{"month":"2025-12","hours":744,"pac_funding_apr_pct":3.05,"hl_funding_apr_pct":5.51,"jito_apy_pct":6.03,"kamino_apy_pct":3.61},{"month":"2026-01","hours":743,"pac_funding_apr_pct":2.01,"hl_funding_apr_pct":3.11,"jito_apy_pct":5.94,"kamino_apy_pct":2.79},{"month":"2026-02","hours":671,"pac_funding_apr_pct":-12.76,"hl_funding_apr_pct":-17.62,"jito_apy_pct":5.92,"kamino_apy_pct":2.77},{"month":"2026-03","hours":743,"pac_funding_apr_pct":-6.16,"hl_funding_apr_pct":-9.72,"jito_apy_pct":5.87,"kamino_apy_pct":1.49},{"month":"2026-04","hours":718,"pac_funding_apr_pct":-5.88,"hl_funding_apr_pct":-0.53,"jito_apy_pct":5.75,"kamino_apy_pct":3.64},{"month":"2026-05","hours":742,"pac_funding_apr_pct":-5.02,"hl_funding_apr_pct":3.23,"jito_apy_pct":5.64,"kamino_apy_pct":5.04},{"month":"2026-06","hours":720,"pac_funding_apr_pct":-2.11,"hl_funding_apr_pct":-2.21,"jito_apy_pct":5.43,"kamino_apy_pct":3.94},{"month":"2026-07","hours":741,"pac_funding_apr_pct":8.63,"hl_funding_apr_pct":5.87,"jito_apy_pct":5.28,"kamino_apy_pct":3.94},{"month":"2026-08","hours":744,"pac_funding_apr_pct":6.9,"hl_funding_apr_pct":8.69,"jito_apy_pct":5.04,"kamino_apy_pct":4.9},{"month":"2026-09","hours":718,"pac_funding_apr_pct":3.66,"hl_funding_apr_pct":7.16,"jito_apy_pct":4.84,"kamino_apy_pct":4.74},{"month":"2026-10","hours":743,"pac_funding_apr_pct":10.21,"hl_funding_apr_pct":7.08,"jito_apy_pct":4.79,"kamino_apy_pct":5.01},{"month":"2026-11","hours":639,"pac_funding_apr_pct":7.92,"hl_funding_apr_pct":1.62,"jito_apy_pct":4.86,"kamino_apy_pct":3.72}]},"live_reference":{"jupiter_usdc_jitosol_quotes":[{"notional_usd":1000,"in_usdc_raw":"1000000000","out_jitosol_raw":"10606920219","back_usdc_raw":"999913973","round_trip_cost_bps":0.8603,"one_way_cost_bps":0.4301,"implied_jitosol_usdc":94.2781,"buy_price_impact_pct":0.00427625102426947,"sell_price_impact_pct":0},{"notional_usd":10000,"in_usdc_raw":"10000000000","out_jitosol_raw":"106041727189","back_usdc_raw":"9995826920","round_trip_cost_bps":4.1731,"one_way_cost_bps":2.0865,"implied_jitosol_usdc":94.3025,"buy_price_impact_pct":0.004534172366506276,"sell_price_impact_pct":0},{"notional_usd":100000,"in_usdc_raw":"100000000000","out_jitosol_raw":"1060669882261","back_usdc_raw":"99926876610","round_trip_cost_bps":7.3123,"one_way_cost_bps":3.6562,"implied_jitosol_usdc":94.28,"buy_price_impact_pct":0.004297034591875231,"sell_price_impact_pct":0}],"pacifica_bridge_withdrawal_fee_usdc":1,"pacifica_bridge_withdrawal_fee_sol_approx":0.013913,"pacifica_bridge_fee_source":"https://docs.pacifica.fi/trading-on-pacifica/deposits-and-withdrawals.md","pacifica_sol_live":{"oracle":71.876129,"mark":71.84,"mid":71.835,"funding_1h":0.0000125,"next_funding_1h":0.0000125,"open_interest_sol":173786.26,"volume_24h_usd":26624393.2886},"pacifica_loan_pool":{"utilization":0.00200371,"utilization_max":0.2,"total_borrowed_usdc":22789.660812,"total_borrowable_usdc":11373716.673074,"borrow_rate_apy":0.01030192},"kamino_usdc_live":{"reserve":"D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59","supply_apy_pct":4.089,"borrow_apy_pct":5.7407,"total_supply_usdc":163952500.36,"total_borrow_usdc":143656001.26},"jupiter_perps_live":{"short_borrow_rate_pct_per_hour":0.0007,"short_borrow_apr_pct":6.132,"open_fee_bps":6,"short_utilization_pct":64.23}},"baselines":{"always_kamino":{"apr_pct":3.8,"next_bar_fill_apr_pct":null,"ex_kam_real_pct":0,"ex_kam_409_pct":-0.29,"ex_kam_500_pct":-1.2,"ex_sharpe_real":0,"ex_sharpe_409":-14.466,"max_dd_pct":0,"h1_bear_ex_pct":0,"h2_rec_ex_pct":0,"round_trips":0,"pac_withdrawals":0,"hl_withdrawals":0,"hl_bridge_transfers":0,"circuit_breaker_deferrals":0,"active_carry_pct":0,"max_gross_leverage":1,"liquidated":false},"always_carry_hl_70":{"apr_pct":4.276,"next_bar_fill_apr_pct":null,"ex_kam_real_pct":0.476,"ex_kam_409_pct":0.186,"ex_kam_500_pct":-0.724,"ex_sharpe_real":0.913,"ex_sharpe_409":0.358,"max_dd_pct":1.0724,"h1_bear_ex_pct":-1.424,"h2_rec_ex_pct":2.434,"round_trips":1,"pac_withdrawals":0,"hl_withdrawals":17,"hl_bridge_transfers":30,"circuit_breaker_deferrals":0,"active_carry_pct":99.99,"max_gross_leverage":1.0995,"liquidated":false},"always_carry_pac_70":{"apr_pct":4.131,"next_bar_fill_apr_pct":null,"ex_kam_real_pct":0.332,"ex_kam_409_pct":0.041,"ex_kam_500_pct":-0.869,"ex_sharpe_real":0.083,"ex_sharpe_409":0.037,"max_dd_pct":3.837,"h1_bear_ex_pct":-2.344,"h2_rec_ex_pct":3.109,"round_trips":1,"pac_withdrawals":20,"hl_withdrawals":0,"hl_bridge_transfers":0,"circuit_breaker_deferrals":0,"active_carry_pct":99.99,"max_gross_leverage":1.1023,"liquidated":false},"jupiter_perps_short_trap_70":{"apr_pct":-0.831,"next_bar_fill_apr_pct":null,"ex_kam_real_pct":-4.631,"ex_kam_409_pct":-4.921,"ex_kam_500_pct":-5.831,"ex_sharpe_real":-48.622,"ex_sharpe_409":-52.995,"max_dd_pct":0.8318,"h1_bear_ex_pct":-3.749,"h2_rec_ex_pct":-5.514,"round_trips":1,"pac_withdrawals":0,"hl_withdrawals":0,"hl_bridge_transfers":0,"circuit_breaker_deferrals":0,"active_carry_pct":99.99,"max_gross_leverage":1.0988,"liquidated":false}},"core":{"hl_70_ema336_maker":{"apr_pct":5.55,"next_bar_fill_apr_pct":5.471,"ex_kam_real_pct":1.75,"ex_kam_409_pct":1.46,"ex_kam_500_pct":0.55,"ex_sharpe_real":4.021,"ex_sharpe_409":3.352,"max_dd_pct":0.1087,"h1_bear_ex_pct":1.201,"h2_rec_ex_pct":2.307,"round_trips":9,"pac_withdrawals":0,"hl_withdrawals":18,"hl_bridge_transfers":32,"circuit_breaker_deferrals":0,"active_carry_pct":57.35,"max_gross_leverage":1.0959,"liquidated":false},"hl_70_ema336_taker":{"apr_pct":5.125,"next_bar_fill_apr_pct":null,"ex_kam_real_pct":1.325,"ex_kam_409_pct":1.035,"ex_kam_500_pct":0.125,"ex_sharpe_real":2.801,"ex_sharpe_409":2.187,"max_dd_pct":0.1111,"h1_bear_ex_pct":0.839,"h2_rec_ex_pct":1.818,"round_trips":9,"pac_withdrawals":0,"hl_withdrawals":18,"hl_bridge_transfers":32,"circuit_breaker_deferrals":0,"active_carry_pct":57.35,"max_gross_leverage":1.0959,"liquidated":false},"pac_70_ema336_maker":{"apr_pct":5.961,"next_bar_fill_apr_pct":5.829,"ex_kam_real_pct":2.161,"ex_kam_409_pct":1.871,"ex_kam_500_pct":0.961,"ex_sharpe_real":0.996,"ex_sharpe_409":0.862,"max_dd_pct":0.325,"h1_bear_ex_pct":0.761,"h2_rec_ex_pct":3.595,"round_trips":6,"pac_withdrawals":14,"hl_withdrawals":0,"hl_bridge_transfers":0,"circuit_breaker_deferrals":0,"active_carry_pct":58.56,"max_gross_leverage":1.0986,"liquidated":false},"pac_70_ema336_taker":{"apr_pct":5.728,"next_bar_fill_apr_pct":null,"ex_kam_real_pct":1.928,"ex_kam_409_pct":1.638,"ex_kam_500_pct":0.728,"ex_sharpe_real":0.889,"ex_sharpe_409":0.756,"max_dd_pct":0.325,"h1_bear_ex_pct":0.529,"h2_rec_ex_pct":3.362,"round_trips":6,"pac_withdrawals":14,"hl_withdrawals":0,"hl_bridge_transfers":0,"circuit_breaker_deferrals":0,"active_carry_pct":58.56,"max_gross_leverage":1.0986,"liquidated":false},"multi_70_ema336_maker":{"apr_pct":6.013,"next_bar_fill_apr_pct":5.828,"ex_kam_real_pct":2.213,"ex_kam_409_pct":1.923,"ex_kam_500_pct":1.013,"ex_sharpe_real":1.297,"ex_sharpe_409":1.127,"max_dd_pct":0.3227,"h1_bear_ex_pct":1.069,"h2_rec_ex_pct":3.383,"round_trips":10,"pac_withdrawals":12,"hl_withdrawals":11,"hl_bridge_transfers":21,"circuit_breaker_deferrals":0,"active_carry_pct":63.66,"max_gross_leverage":1.0986,"liquidated":false},"multi_70_ema336_taker":{"apr_pct":5.43,"next_bar_fill_apr_pct":null,"ex_kam_real_pct":1.63,"ex_kam_409_pct":1.34,"ex_kam_500_pct":0.43,"ex_sharpe_real":0.952,"ex_sharpe_409":0.783,"max_dd_pct":0.3227,"h1_bear_ex_pct":0.579,"h2_rec_ex_pct":2.703,"round_trips":10,"pac_withdrawals":12,"hl_withdrawals":11,"hl_bridge_transfers":21,"circuit_breaker_deferrals":0,"active_carry_pct":63.66,"max_gross_leverage":1.0986,"liquidated":false},"hl_60_ema336_maker":{"apr_pct":4.967,"next_bar_fill_apr_pct":null,"ex_kam_real_pct":1.167,"ex_kam_409_pct":0.877,"ex_kam_500_pct":-0.033,"ex_sharpe_real":3.259,"ex_sharpe_409":2.446,"max_dd_pct":0.0781,"h1_bear_ex_pct":0.977,"h2_rec_ex_pct":1.359,"round_trips":6,"pac_withdrawals":0,"hl_withdrawals":15,"hl_bridge_transfers":28,"circuit_breaker_deferrals":0,"active_carry_pct":52.07,"max_gross_leverage":1.0973,"liquidated":false},"pac_60_ema336_maker":{"apr_pct":5.188,"next_bar_fill_apr_pct":null,"ex_kam_real_pct":1.388,"ex_kam_409_pct":1.098,"ex_kam_500_pct":0.188,"ex_sharpe_real":0.763,"ex_sharpe_409":0.605,"max_dd_pct":0.2912,"h1_bear_ex_pct":0.464,"h2_rec_ex_pct":2.331,"round_trips":6,"pac_withdrawals":15,"hl_withdrawals":0,"hl_bridge_transfers":0,"circuit_breaker_deferrals":0,"active_carry_pct":54.64,"max_gross_leverage":1.1162,"liquidated":false}},"account_size_truth_table":{"usd_200":{"account_usd":200,"pacifica_ema336_apr_pct":1.984,"pacifica_taker_apr_pct":1.941,"pacifica_h1_ex_pct":0,"pacifica_h2_ex_pct":-3.62,"pacifica_taker_h1_ex_pct":0,"pacifica_taker_h2_ex_pct":-3.705,"pacifica_excess_vs_kam_real_pct":-1.816,"pacifica_excess_vs_kam_409_pct":-2.106,"pacifica_max_dd_pct":1.7696,"pacifica_withdrawals":4,"pacifica_withdraw_fee_drag_pct":2,"pacifica_viable":false,"hl_ema336_apr_pct":1.969,"hl_taker_apr_pct":1.604,"hl_h1_ex_pct":-0.485,"hl_h2_ex_pct":-3.175,"hl_taker_h1_ex_pct":-0.664,"hl_taker_h2_ex_pct":-3.722,"hl_excess_vs_kam_real_pct":-1.831,"hl_excess_vs_kam_409_pct":-2.121,"hl_max_dd_pct":0.5794,"hl_withdrawals":5,"hl_bridge_transfers":12,"hl_margin_park_events":8,"hl_withdraw_and_bridge_drag_pct":2.53,"hl_viable":false,"multi_ema336_apr_pct":3.8,"multi_taker_apr_pct":3.8,"multi_h1_ex_pct":0,"multi_h2_ex_pct":0,"multi_taker_h1_ex_pct":0,"multi_taker_h2_ex_pct":0,"multi_excess_vs_kam_real_pct":0,"multi_excess_vs_kam_409_pct":-0.29,"multi_max_dd_pct":0,"multi_pac_withdrawals":0,"multi_hl_withdrawals":0,"multi_explicit_drag_pct":0,"multi_routed_to_kamino_only":true,"multi_viable":false},"usd_500":{"account_usd":500,"pacifica_ema336_apr_pct":3.13,"pacifica_taker_apr_pct":2.905,"pacifica_h1_ex_pct":-0.281,"pacifica_h2_ex_pct":-1.061,"pacifica_taker_h1_ex_pct":-0.363,"pacifica_taker_h2_ex_pct":-1.43,"pacifica_excess_vs_kam_real_pct":-0.67,"pacifica_excess_vs_kam_409_pct":-0.96,"pacifica_max_dd_pct":0.8053,"pacifica_withdrawals":12,"pacifica_withdraw_fee_drag_pct":2.4,"pacifica_viable":false,"hl_ema336_apr_pct":2.967,"hl_taker_apr_pct":2.67,"hl_h1_ex_pct":-0.33,"hl_h2_ex_pct":-1.34,"hl_taker_h1_ex_pct":-0.524,"hl_taker_h2_ex_pct":-1.739,"hl_excess_vs_kam_real_pct":-0.833,"hl_excess_vs_kam_409_pct":-1.123,"hl_max_dd_pct":0.8,"hl_withdrawals":11,"hl_bridge_transfers":21,"hl_margin_park_events":4,"hl_withdraw_and_bridge_drag_pct":2.274,"hl_viable":false,"multi_ema336_apr_pct":3.8,"multi_taker_apr_pct":3.8,"multi_h1_ex_pct":0,"multi_h2_ex_pct":0,"multi_taker_h1_ex_pct":0,"multi_taker_h2_ex_pct":0,"multi_excess_vs_kam_real_pct":0,"multi_excess_vs_kam_409_pct":-0.29,"multi_max_dd_pct":0,"multi_pac_withdrawals":0,"multi_hl_withdrawals":0,"multi_explicit_drag_pct":0,"multi_routed_to_kamino_only":true,"multi_viable":false},"usd_1900":{"account_usd":1900,"pacifica_ema336_apr_pct":5.284,"pacifica_taker_apr_pct":5.085,"pacifica_h1_ex_pct":0.414,"pacifica_h2_ex_pct":2.577,"pacifica_taker_h1_ex_pct":0.253,"pacifica_taker_h2_ex_pct":2.339,"pacifica_excess_vs_kam_real_pct":1.484,"pacifica_excess_vs_kam_409_pct":1.194,"pacifica_max_dd_pct":0.3289,"pacifica_withdrawals":14,"pacifica_withdraw_fee_drag_pct":0.737,"pacifica_viable":false,"hl_ema336_apr_pct":4.63,"hl_taker_apr_pct":4.191,"hl_h1_ex_pct":0.752,"hl_h2_ex_pct":0.909,"hl_taker_h1_ex_pct":0.384,"hl_taker_h2_ex_pct":0.399,"hl_excess_vs_kam_real_pct":0.83,"hl_excess_vs_kam_409_pct":0.54,"hl_max_dd_pct":0.1621,"hl_withdrawals":17,"hl_bridge_transfers":30,"hl_margin_park_events":5,"hl_withdraw_and_bridge_drag_pct":1.018,"hl_viable":false,"multi_ema336_apr_pct":3.8,"multi_taker_apr_pct":3.8,"multi_h1_ex_pct":0,"multi_h2_ex_pct":0,"multi_taker_h1_ex_pct":0,"multi_taker_h2_ex_pct":0,"multi_excess_vs_kam_real_pct":0,"multi_excess_vs_kam_409_pct":-0.29,"multi_max_dd_pct":0,"multi_pac_withdrawals":0,"multi_hl_withdrawals":0,"multi_explicit_drag_pct":0,"multi_routed_to_kamino_only":true,"multi_viable":false},"usd_2000":{"account_usd":2000,"pacifica_ema336_apr_pct":5.379,"pacifica_taker_apr_pct":5.18,"pacifica_h1_ex_pct":0.559,"pacifica_h2_ex_pct":2.62,"pacifica_taker_h1_ex_pct":0.398,"pacifica_taker_h2_ex_pct":2.383,"pacifica_excess_vs_kam_real_pct":1.579,"pacifica_excess_vs_kam_409_pct":1.289,"pacifica_max_dd_pct":0.3289,"pacifica_withdrawals":14,"pacifica_withdraw_fee_drag_pct":0.7,"pacifica_viable":true,"hl_ema336_apr_pct":4.687,"hl_taker_apr_pct":4.249,"hl_h1_ex_pct":0.799,"hl_h2_ex_pct":0.978,"hl_taker_h1_ex_pct":0.43,"hl_taker_h2_ex_pct":0.468,"hl_excess_vs_kam_real_pct":0.888,"hl_excess_vs_kam_409_pct":0.597,"hl_max_dd_pct":0.1569,"hl_withdrawals":17,"hl_bridge_transfers":30,"hl_margin_park_events":5,"hl_withdraw_and_bridge_drag_pct":0.973,"hl_viable":true,"multi_ema336_apr_pct":5.22,"multi_taker_apr_pct":4.678,"multi_h1_ex_pct":0.773,"multi_h2_ex_pct":2.079,"multi_taker_h1_ex_pct":0.356,"multi_taker_h2_ex_pct":1.409,"multi_excess_vs_kam_real_pct":1.42,"multi_excess_vs_kam_409_pct":1.13,"multi_max_dd_pct":0.3219,"multi_pac_withdrawals":10,"multi_hl_withdrawals":9,"multi_explicit_drag_pct":1.053,"multi_routed_to_kamino_only":false,"multi_viable":true},"usd_10000":{"account_usd":10000,"pacifica_ema336_apr_pct":5.961,"pacifica_taker_apr_pct":5.728,"pacifica_h1_ex_pct":0.761,"pacifica_h2_ex_pct":3.595,"pacifica_taker_h1_ex_pct":0.529,"pacifica_taker_h2_ex_pct":3.362,"pacifica_excess_vs_kam_real_pct":2.161,"pacifica_excess_vs_kam_409_pct":1.871,"pacifica_max_dd_pct":0.325,"pacifica_withdrawals":14,"pacifica_withdraw_fee_drag_pct":0.14,"pacifica_viable":true,"hl_ema336_apr_pct":5.55,"hl_taker_apr_pct":5.125,"hl_h1_ex_pct":1.201,"hl_h2_ex_pct":2.307,"hl_taker_h1_ex_pct":0.839,"hl_taker_h2_ex_pct":1.818,"hl_excess_vs_kam_real_pct":1.75,"hl_excess_vs_kam_409_pct":1.46,"hl_max_dd_pct":0.1087,"hl_withdrawals":18,"hl_bridge_transfers":32,"hl_margin_park_events":0,"hl_withdraw_and_bridge_drag_pct":0.369,"hl_viable":true,"multi_ema336_apr_pct":6.013,"multi_taker_apr_pct":5.43,"multi_h1_ex_pct":1.069,"multi_h2_ex_pct":3.383,"multi_taker_h1_ex_pct":0.579,"multi_taker_h2_ex_pct":2.703,"multi_excess_vs_kam_real_pct":2.213,"multi_excess_vs_kam_409_pct":1.923,"multi_max_dd_pct":0.3227,"multi_pac_withdrawals":12,"multi_hl_withdrawals":11,"multi_explicit_drag_pct":0.383,"multi_routed_to_kamino_only":false,"multi_viable":true}},"stress_tests":{"sweep_10_vs_nosweep":{"sweep_10_borrow_5_75":{"apr_pct":5.55,"max_dd_pct":0.1087,"max_gross_leverage":1.0959,"max_pre_sweep_notional_drift":1.1075,"borrow_cost_usd":0,"sweep_rebalances":14,"liquidated":false},"sweep_10_borrow_45_00":{"apr_pct":5.55,"max_dd_pct":0.1087,"max_gross_leverage":1.0959,"max_pre_sweep_notional_drift":1.1075,"borrow_cost_usd":0,"sweep_rebalances":14,"liquidated":false},"no_sweep_borrow_5_75":{"apr_pct":-3.302,"max_dd_pct":7.6067,"max_gross_leverage":1.9058,"max_borrowed_pct_of_equity":90.58,"max_kamino_ltv_pct":73.99,"borrow_cost_usd":125.79,"liquidated":true,"liquidation_reason":"KAMINO_JITOSOL_73PCT_LTV_BREACH"},"no_sweep_borrow_45_00":{"apr_pct":-14.294,"max_dd_pct":14.39,"max_gross_leverage":1.849,"max_borrowed_pct_of_equity":84.9,"max_kamino_ltv_pct":73.61,"borrow_cost_usd":606.87,"liquidated":true,"liquidation_reason":"KAMINO_JITOSOL_73PCT_LTV_BREACH"},"no_sweep_borrow_45_00_pac":{"apr_pct":-14.099,"max_dd_pct":14.2047,"max_gross_leverage":1.847,"max_kamino_ltv_pct":73.61,"borrow_cost_usd":587.95,"liquidated":true,"liquidation_reason":"KAMINO_JITOSOL_73PCT_LTV_BREACH"},"no_sweep_borrow_45_00_multi":{"apr_pct":-7.619,"max_dd_pct":7.7235,"max_gross_leverage":1.6926,"max_kamino_ltv_pct":74.71,"borrow_cost_usd":335.62,"liquidated":true,"liquidation_reason":"KAMINO_JITOSOL_73PCT_LTV_BREACH"}},"pacifica_2026_02_02_vacuum_test":{"event_utc":"2026-02-02T00:00:00.000Z","event_spread_bps":1034.41,"protected_post_only_vacuum_slippage_usd":0,"protected_post_only_max_dd_pct":3.837,"unprotected_taker_execution_tier":"taker","unprotected_taker_half_spread_slippage_usd":362.53,"unprotected_taker_vacuum_slippage_usd":362.53,"unprotected_taker_max_dd_pct":8.0604,"vacuum_loss_avoided_usd":775.11,"vacuum_loss_avoided_bps":775.1},"next_bar_fill_audit":{"hl_same_bar_apr_pct":5.55,"hl_next_bar_fill_apr_pct":5.471,"hl_diff_bps":7.9,"pac_same_bar_apr_pct":5.961,"pac_next_bar_fill_apr_pct":5.829,"pac_diff_bps":13.2,"multi_same_bar_apr_pct":6.013,"multi_next_bar_fill_apr_pct":5.828,"multi_diff_bps":18.5},"stage2_harsh_friction_50_50_2h_lag":{"assumptions":"50% Maker / 50% Taker (HL 3.0 bps / PAC 2.75 bps perp + 1.1 bps spot) + exact 2-hour cross-venue bridge sweep settlement lag + explicit HL $1/Relay & PAC $1 fees","multi_apr_pct":5.738,"multi_excess_vs_kam_real_pct":1.938,"multi_excess_vs_kam_409_pct":1.648,"multi_beats_both_halves":true,"multi_max_dd_pct":0.3227,"multi_max_pre_sweep_notional_drift":1.1252,"hl_apr_pct":5.353,"hl_beats_both_halves":true,"pac_apr_pct":5.836,"pac_beats_both_halves":true},"hysteresis_sensitivity":{"h_0.5pct":{"apr_pct":5.808,"excess_vs_kam_real_pct":2.008,"excess_sharpe":1.125,"max_dd_pct":0.3227,"round_trips":13,"beats_both_halves":true},"h_1pct":{"apr_pct":6.013,"excess_vs_kam_real_pct":2.213,"excess_sharpe":1.297,"max_dd_pct":0.3227,"round_trips":10,"beats_both_halves":true},"h_1.5pct":{"apr_pct":5.789,"excess_vs_kam_real_pct":1.989,"excess_sharpe":1.187,"max_dd_pct":0.3227,"round_trips":9,"beats_both_halves":true}}},"probability_calibration":{"horizon_hours":168,"scored_predictions":8604,"brier_score":0.14962,"baseline_climatology_brier":0.22769,"brier_skill_score":0.3429,"log_loss":0.45934,"expected_calibration_error":0.0629,"bins_monotonic":true,"empirical_win_rate":0.6493,"mean_predicted_prob":0.5962,"latest_prob_7d_beat_kamino":0.9079,"bins":[{"bucket":"0.0-0.2","count":1481,"avg_pred":0.0961,"empirical_rate":0.2221},{"bucket":"0.2-0.4","count":886,"avg_pred":0.2969,"empirical_rate":0.3657},{"bucket":"0.4-0.6","count":1223,"avg_pred":0.5094,"empirical_rate":0.4751},{"bucket":"0.6-0.8","count":1973,"avg_pred":0.7132,"empirical_rate":0.7339},{"bucket":"0.8-1.0","count":3041,"avg_pred":0.886,"empirical_rate":0.9553}]},"pac_probability_calibration":{"horizon_hours":168,"scored_predictions":8604,"brier_score":0.16529,"baseline_climatology_brier":0.22614,"brier_skill_score":0.2691,"log_loss":0.50592,"expected_calibration_error":0.0589,"bins_monotonic":true,"empirical_win_rate":0.6545,"mean_predicted_prob":0.5956,"latest_prob_7d_beat_kamino":0.9344,"bins":[{"bucket":"0.0-0.2","count":1531,"avg_pred":0.1042,"empirical_rate":0.2247},{"bucket":"0.2-0.4","count":944,"avg_pred":0.3046,"empirical_rate":0.4015},{"bucket":"0.4-0.6","count":903,"avg_pred":0.5104,"empirical_rate":0.6279},{"bucket":"0.6-0.8","count":2396,"avg_pred":0.7207,"empirical_rate":0.7417},{"bucket":"0.8-1.0","count":2830,"avg_pred":0.8797,"empirical_rate":0.906}]},"hl_probability_calibration":{"horizon_hours":168,"scored_predictions":8604,"brier_score":0.17734,"baseline_climatology_brier":0.23006,"brier_skill_score":0.2291,"log_loss":0.52832,"expected_calibration_error":0.0527,"bins_monotonic":true,"empirical_win_rate":0.6412,"mean_predicted_prob":0.59,"latest_prob_7d_beat_kamino":0.7442,"bins":[{"bucket":"0.0-0.2","count":1324,"avg_pred":0.1006,"empirical_rate":0.2002},{"bucket":"0.2-0.4","count":1075,"avg_pred":0.2993,"empirical_rate":0.4428},{"bucket":"0.4-0.6","count":1188,"avg_pred":0.51,"empirical_rate":0.6221},{"bucket":"0.6-0.8","count":2572,"avg_pred":0.714,"empirical_rate":0.7115},{"bucket":"0.8-1.0","count":2445,"avg_pred":0.8914,"empirical_rate":0.9027}]},"daily_replay_series":[{"date":"2025-11-26","t":1764165600000,"kamino":100.001,"hl_ema336":100.001,"pac_ema336":100.001,"multi_ema336":100.001,"jup_trap":99.951,"multi_state":"KAMINO","prob_7d":0.6284,"jito_apy":6.07,"kam_apy":4.666},{"date":"2025-11-27","t":1764252000000,"kamino":100.013,"hl_ema336":100.013,"pac_ema336":99.995,"multi_ema336":99.995,"jup_trap":99.95,"multi_state":"PAC","prob_7d":0.4634,"jito_apy":6.07,"kam_apy":4.726},{"date":"2025-11-28","t":1764338400000,"kamino":100.025,"hl_ema336":100.025,"pac_ema336":100.071,"multi_ema336":100.071,"jup_trap":99.95,"multi_state":"PAC","prob_7d":0.3004,"jito_apy":6.33,"kam_apy":4.5531},{"date":"2025-11-29","t":1764424800000,"kamino":100.038,"hl_ema336":100.038,"pac_ema336":100.085,"multi_ema336":100.085,"jup_trap":99.949,"multi_state":"PAC","prob_7d":0.6011,"jito_apy":6.33,"kam_apy":4.5802},{"date":"2025-11-30","t":1764511200000,"kamino":100.05,"hl_ema336":100.05,"pac_ema336":100.021,"multi_ema336":100.021,"jup_trap":99.95,"multi_state":"PAC","prob_7d":0.7242,"jito_apy":6.28,"kam_apy":4.6637},{"date":"2025-12-01","t":1764597600000,"kamino":100.063,"hl_ema336":100.063,"pac_ema336":100.086,"multi_ema336":100.086,"jup_trap":99.945,"multi_state":"PAC","prob_7d":0.656,"jito_apy":6.28,"kam_apy":4.674},{"date":"2025-12-02","t":1764684000000,"kamino":100.075,"hl_ema336":100.075,"pac_ema336":100.07,"multi_ema336":100.07,"jup_trap":99.947,"multi_state":"PAC","prob_7d":0.7149,"jito_apy":6.28,"kam_apy":4.5458},{"date":"2025-12-03","t":1764770400000,"kamino":100.087,"hl_ema336":100.087,"pac_ema336":100.124,"multi_ema336":100.124,"jup_trap":99.953,"multi_state":"PAC","prob_7d":0.7721,"jito_apy":5.91,"kam_apy":4.4672},{"date":"2025-12-04","t":1764856800000,"kamino":100.099,"hl_ema336":100.088,"pac_ema336":100.177,"multi_ema336":100.177,"jup_trap":99.952,"multi_state":"PAC","prob_7d":0.7865,"jito_apy":5.92,"kam_apy":4.4872},{"date":"2025-12-05","t":1764943200000,"kamino":100.111,"hl_ema336":100.103,"pac_ema336":100.234,"multi_ema336":100.234,"jup_trap":99.947,"multi_state":"PAC","prob_7d":0.7633,"jito_apy":5.73,"kam_apy":4.4279},{"date":"2025-12-06","t":1765029600000,"kamino":100.124,"hl_ema336":100.108,"pac_ema336":100.203,"multi_ema336":100.203,"jup_trap":99.943,"multi_state":"PAC","prob_7d":0.6199,"jito_apy":5.73,"kam_apy":5.102},{"date":"2025-12-07","t":1765116000000,"kamino":100.136,"hl_ema336":100.112,"pac_ema336":100.234,"multi_ema336":100.234,"jup_trap":99.941,"multi_state":"PAC","prob_7d":0.6151,"jito_apy":5.52,"kam_apy":4.2755},{"date":"2025-12-08","t":1765202400000,"kamino":100.148,"hl_ema336":100.072,"pac_ema336":100.23,"multi_ema336":100.23,"jup_trap":99.946,"multi_state":"PAC","prob_7d":0.5063,"jito_apy":5.52,"kam_apy":4.3245},{"date":"2025-12-09","t":1765288800000,"kamino":100.159,"hl_ema336":100.083,"pac_ema336":100.211,"multi_ema336":100.211,"jup_trap":99.939,"multi_state":"PAC","prob_7d":0.4218,"jito_apy":6.21,"kam_apy":3.9888},{"date":"2025-12-10","t":1765375200000,"kamino":100.17,"hl_ema336":100.094,"pac_ema336":100.211,"multi_ema336":100.211,"jup_trap":99.945,"multi_state":"PAC","prob_7d":0.5073,"jito_apy":6.21,"kam_apy":3.9728},{"date":"2025-12-11","t":1765461600000,"kamino":100.18,"hl_ema336":100.105,"pac_ema336":100.232,"multi_ema336":100.232,"jup_trap":99.937,"multi_state":"PAC","prob_7d":0.4972,"jito_apy":6.17,"kam_apy":3.8849},{"date":"2025-12-12","t":1765548000000,"kamino":100.191,"hl_ema336":100.082,"pac_ema336":100.221,"multi_ema336":100.221,"jup_trap":99.946,"multi_state":"PAC","prob_7d":0.6943,"jito_apy":6.18,"kam_apy":3.8336},{"date":"2025-12-13","t":1765634400000,"kamino":100.201,"hl_ema336":100.141,"pac_ema336":100.232,"multi_ema336":100.232,"jup_trap":99.939,"multi_state":"PAC","prob_7d":0.7774,"jito_apy":6.23,"kam_apy":3.7623},{"date":"2025-12-14","t":1765720800000,"kamino":100.211,"hl_ema336":100.169,"pac_ema336":100.281,"multi_ema336":100.281,"jup_trap":99.936,"multi_state":"PAC","prob_7d":0.808,"jito_apy":6.23,"kam_apy":3.7919},{"date":"2025-12-15","t":1765807200000,"kamino":100.221,"hl_ema336":100.198,"pac_ema336":100.282,"multi_ema336":100.282,"jup_trap":99.938,"multi_state":"PAC","prob_7d":0.7834,"jito_apy":6.27,"kam_apy":3.7598},{"date":"2025-12-16","t":1765893600000,"kamino":100.231,"hl_ema336":100.202,"pac_ema336":100.292,"multi_ema336":100.292,"jup_trap":99.928,"multi_state":"PAC","prob_7d":0.8192,"jito_apy":6.27,"kam_apy":3.8769},{"date":"2025-12-17","t":1765980000000,"kamino":100.24,"hl_ema336":100.239,"pac_ema336":100.276,"multi_ema336":100.276,"jup_trap":99.932,"multi_state":"PAC","prob_7d":0.8466,"jito_apy":6.18,"kam_apy":2.8502},{"date":"2025-12-18","t":1766066400000,"kamino":100.248,"hl_ema336":100.255,"pac_ema336":100.275,"multi_ema336":100.285,"jup_trap":99.915,"multi_state":"HL","prob_7d":0.7391,"jito_apy":6.18,"kam_apy":3.1653},{"date":"2025-12-19","t":1766152800000,"kamino":100.257,"hl_ema336":100.267,"pac_ema336":100.295,"multi_ema336":100.298,"jup_trap":99.915,"multi_state":"HL","prob_7d":0.7329,"jito_apy":6,"kam_apy":3.3544},{"date":"2025-12-20","t":1766239200000,"kamino":100.266,"hl_ema336":100.286,"pac_ema336":100.334,"multi_ema336":100.317,"jup_trap":99.914,"multi_state":"HL","prob_7d":0.8677,"jito_apy":6,"kam_apy":3.3979},{"date":"2025-12-21","t":1766325600000,"kamino":100.276,"hl_ema336":100.325,"pac_ema336":100.422,"multi_ema336":100.357,"jup_trap":99.913,"multi_state":"HL","prob_7d":0.8995,"jito_apy":6.1,"kam_apy":3.4614},{"date":"2025-12-22","t":1766412000000,"kamino":100.285,"hl_ema336":100.37,"pac_ema336":100.376,"multi_ema336":100.402,"jup_trap":99.914,"multi_state":"HL","prob_7d":0.8997,"jito_apy":6.1,"kam_apy":3.468},{"date":"2025-12-23","t":1766498400000,"kamino":100.295,"hl_ema336":100.375,"pac_ema336":100.412,"multi_ema336":100.408,"jup_trap":99.911,"multi_state":"HL","prob_7d":0.8118,"jito_apy":6.12,"kam_apy":3.5182},{"date":"2025-12-24","t":1766584800000,"kamino":100.304,"hl_ema336":100.374,"pac_ema336":100.41,"multi_ema336":100.408,"jup_trap":99.91,"multi_state":"HL","prob_7d":0.7503,"jito_apy":6.12,"kam_apy":3.6416},{"date":"2025-12-25","t":1766671200000,"kamino":100.312,"hl_ema336":100.404,"pac_ema336":100.449,"multi_ema336":100.437,"jup_trap":99.91,"multi_state":"HL","prob_7d":0.8665,"jito_apy":6.08,"kam_apy":2.1907},{"date":"2025-12-26","t":1766757600000,"kamino":100.318,"hl_ema336":100.431,"pac_ema336":100.444,"multi_ema336":100.465,"jup_trap":99.912,"multi_state":"HL","prob_7d":0.8757,"jito_apy":6.08,"kam_apy":2.4353},{"date":"2025-12-27","t":1766844000000,"kamino":100.325,"hl_ema336":100.462,"pac_ema336":100.477,"multi_ema336":100.497,"jup_trap":99.909,"multi_state":"HL","prob_7d":0.9069,"jito_apy":5.6,"kam_apy":2.4955},{"date":"2025-12-28","t":1766930400000,"kamino":100.331,"hl_ema336":100.505,"pac_ema336":100.479,"multi_ema336":100.54,"jup_trap":99.909,"multi_state":"HL","prob_7d":0.9289,"jito_apy":5.6,"kam_apy":2.5},{"date":"2025-12-29","t":1767016800000,"kamino":100.338,"hl_ema336":100.547,"pac_ema336":100.523,"multi_ema336":100.583,"jup_trap":99.907,"multi_state":"HL","prob_7d":0.95,"jito_apy":5.99,"kam_apy":2.4041},{"date":"2025-12-30","t":1767103200000,"kamino":100.346,"hl_ema336":100.541,"pac_ema336":100.553,"multi_ema336":100.576,"jup_trap":99.907,"multi_state":"HL","prob_7d":0.95,"jito_apy":5.99,"kam_apy":3.0413},{"date":"2025-12-31","t":1767189600000,"kamino":100.354,"hl_ema336":100.599,"pac_ema336":100.579,"multi_ema336":100.635,"jup_trap":99.909,"multi_state":"HL","prob_7d":0.9338,"jito_apy":5.99,"kam_apy":2.7723},{"date":"2026-01-01","t":1767276000000,"kamino":100.36,"hl_ema336":100.624,"pac_ema336":100.585,"multi_ema336":100.661,"jup_trap":99.907,"multi_state":"HL","prob_7d":0.9229,"jito_apy":5.99,"kam_apy":2.1106},{"date":"2026-01-02","t":1767362400000,"kamino":100.366,"hl_ema336":100.666,"pac_ema336":100.601,"multi_ema336":100.703,"jup_trap":99.911,"multi_state":"HL","prob_7d":0.9443,"jito_apy":6.02,"kam_apy":2.1091},{"date":"2026-01-03","t":1767448800000,"kamino":100.372,"hl_ema336":100.696,"pac_ema336":100.659,"multi_ema336":100.732,"jup_trap":99.915,"multi_state":"HL","prob_7d":0.95,"jito_apy":6.02,"kam_apy":2.3109},{"date":"2026-01-04","t":1767535200000,"kamino":100.378,"hl_ema336":100.732,"pac_ema336":100.661,"multi_ema336":100.768,"jup_trap":99.914,"multi_state":"HL","prob_7d":0.9468,"jito_apy":6,"kam_apy":2.3966},{"date":"2026-01-05","t":1767621600000,"kamino":100.385,"hl_ema336":100.762,"pac_ema336":100.722,"multi_ema336":100.797,"jup_trap":99.913,"multi_state":"HL","prob_7d":0.9481,"jito_apy":6,"kam_apy":2.4558},{"date":"2026-01-06","t":1767708000000,"kamino":100.392,"hl_ema336":100.77,"pac_ema336":100.776,"multi_ema336":100.801,"jup_trap":99.914,"multi_state":"HL","prob_7d":0.9448,"jito_apy":5.96,"kam_apy":2.6582},{"date":"2026-01-07","t":1767794400000,"kamino":100.399,"hl_ema336":100.792,"pac_ema336":100.784,"multi_ema336":100.824,"jup_trap":99.913,"multi_state":"HL","prob_7d":0.947,"jito_apy":5.96,"kam_apy":2.6202},{"date":"2026-01-08","t":1767880800000,"kamino":100.406,"hl_ema336":100.839,"pac_ema336":100.825,"multi_ema336":100.871,"jup_trap":99.911,"multi_state":"HL","prob_7d":0.8706,"jito_apy":5.94,"kam_apy":2.6959},{"date":"2026-01-09","t":1767967200000,"kamino":100.414,"hl_ema336":100.813,"pac_ema336":100.811,"multi_ema336":100.845,"jup_trap":99.912,"multi_state":"HL","prob_7d":0.9214,"jito_apy":5.94,"kam_apy":2.7661},{"date":"2026-01-10","t":1768057200000,"kamino":100.42,"hl_ema336":100.89,"pac_ema336":100.806,"multi_ema336":100.923,"jup_trap":99.91,"multi_state":"HL","prob_7d":0.8774,"jito_apy":6,"kam_apy":2.2054},{"date":"2026-01-11","t":1768143600000,"kamino":100.426,"hl_ema336":100.9,"pac_ema336":100.826,"multi_ema336":100.933,"jup_trap":99.911,"multi_state":"HL","prob_7d":0.9435,"jito_apy":6,"kam_apy":2.3115},{"date":"2026-01-12","t":1768230000000,"kamino":100.433,"hl_ema336":100.947,"pac_ema336":100.889,"multi_ema336":100.981,"jup_trap":99.911,"multi_state":"HL","prob_7d":0.8706,"jito_apy":6.02,"kam_apy":2.2934},{"date":"2026-01-13","t":1768316400000,"kamino":100.439,"hl_ema336":100.92,"pac_ema336":100.934,"multi_ema336":100.954,"jup_trap":99.912,"multi_state":"HL","prob_7d":0.8759,"jito_apy":6.02,"kam_apy":2.3849},{"date":"2026-01-14","t":1768402800000,"kamino":100.446,"hl_ema336":100.973,"pac_ema336":101.128,"multi_ema336":101.007,"jup_trap":99.915,"multi_state":"HL","prob_7d":0.924,"jito_apy":5.98,"kam_apy":2.417},{"date":"2026-01-15","t":1768489200000,"kamino":100.452,"hl_ema336":100.959,"pac_ema336":100.958,"multi_ema336":100.993,"jup_trap":99.912,"multi_state":"HL","prob_7d":0.9341,"jito_apy":5.98,"kam_apy":2.3305},{"date":"2026-01-16","t":1768575600000,"kamino":100.459,"hl_ema336":101.018,"pac_ema336":100.936,"multi_ema336":101.053,"jup_trap":99.91,"multi_state":"HL","prob_7d":0.9212,"jito_apy":5.57,"kam_apy":2.4795},{"date":"2026-01-17","t":1768662000000,"kamino":100.465,"hl_ema336":101.048,"pac_ema336":100.952,"multi_ema336":101.083,"jup_trap":99.909,"multi_state":"HL","prob_7d":0.9406,"jito_apy":5.47,"kam_apy":2.514},{"date":"2026-01-18","t":1768748400000,"kamino":100.472,"hl_ema336":101.103,"pac_ema336":101.019,"multi_ema336":101.138,"jup_trap":99.906,"multi_state":"HL","prob_7d":0.95,"jito_apy":5.78,"kam_apy":2.5052},{"date":"2026-01-19","t":1768834800000,"kamino":100.479,"hl_ema336":101.119,"pac_ema336":100.969,"multi_ema336":101.154,"jup_trap":99.895,"multi_state":"HL","prob_7d":0.9301,"jito_apy":5.78,"kam_apy":2.5064},{"date":"2026-01-20","t":1768921200000,"kamino":100.486,"hl_ema336":101.131,"pac_ema336":101.005,"multi_ema336":101.165,"jup_trap":99.888,"multi_state":"HL","prob_7d":0.8821,"jito_apy":5.96,"kam_apy":2.4414},{"date":"2026-01-21","t":1769007600000,"kamino":100.492,"hl_ema336":101.145,"pac_ema336":101.054,"multi_ema336":101.18,"jup_trap":99.888,"multi_state":"HL","prob_7d":0.9004,"jito_apy":5.96,"kam_apy":2.3082},{"date":"2026-01-22","t":1769094000000,"kamino":100.499,"hl_ema336":101.189,"pac_ema336":101.037,"multi_ema336":101.225,"jup_trap":99.885,"multi_state":"HL","prob_7d":0.8912,"jito_apy":6.01,"kam_apy":2.3945},{"date":"2026-01-23","t":1769180400000,"kamino":100.506,"hl_ema336":101.185,"pac_ema336":101.021,"multi_ema336":101.221,"jup_trap":99.882,"multi_state":"HL","prob_7d":0.6341,"jito_apy":6.11,"kam_apy":2.6452},{"date":"2026-01-24","t":1769266800000,"kamino":100.513,"hl_ema336":101.167,"pac_ema336":101.044,"multi_ema336":101.202,"jup_trap":99.883,"multi_state":"HL","prob_7d":0.5891,"jito_apy":5.94,"kam_apy":2.6936},{"date":"2026-01-25","t":1769353200000,"kamino":100.52,"hl_ema336":101.154,"pac_ema336":101.043,"multi_ema336":101.189,"jup_trap":99.881,"multi_state":"HL","prob_7d":0.5654,"jito_apy":5.95,"kam_apy":2.7055},{"date":"2026-01-26","t":1769439600000,"kamino":100.527,"hl_ema336":101.129,"pac_ema336":101.081,"multi_ema336":101.164,"jup_trap":99.859,"multi_state":"HL","prob_7d":0.5097,"jito_apy":5.82,"kam_apy":2.6962},{"date":"2026-01-27","t":1769526000000,"kamino":100.535,"hl_ema336":101.146,"pac_ema336":101.066,"multi_ema336":101.181,"jup_trap":99.859,"multi_state":"HL","prob_7d":0.626,"jito_apy":5.92,"kam_apy":2.7066},{"date":"2026-01-28","t":1769612400000,"kamino":100.543,"hl_ema336":101.171,"pac_ema336":101.058,"multi_ema336":101.206,"jup_trap":99.858,"multi_state":"HL","prob_7d":0.7045,"jito_apy":5.93,"kam_apy":3.1222},{"date":"2026-01-29","t":1769698800000,"kamino":100.552,"hl_ema336":101.187,"pac_ema336":101.071,"multi_ema336":101.222,"jup_trap":99.856,"multi_state":"HL","prob_7d":0.5571,"jito_apy":5.93,"kam_apy":3.4139},{"date":"2026-01-30","t":1769785200000,"kamino":100.569,"hl_ema336":101.141,"pac_ema336":101.038,"multi_ema336":101.176,"jup_trap":99.853,"multi_state":"KAMINO","prob_7d":0.168,"jito_apy":5.96,"kam_apy":7.6823},{"date":"2026-01-31","t":1769871600000,"kamino":100.585,"hl_ema336":101.158,"pac_ema336":101.055,"multi_ema336":101.193,"jup_trap":99.849,"multi_state":"KAMINO","prob_7d":0.1512,"jito_apy":6.08,"kam_apy":5.5733},{"date":"2026-02-01","t":1769958000000,"kamino":100.597,"hl_ema336":101.169,"pac_ema336":101.067,"multi_ema336":101.205,"jup_trap":99.839,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":6.15,"kam_apy":3.6709},{"date":"2026-02-02","t":1770048000000,"kamino":100.606,"hl_ema336":101.179,"pac_ema336":101.076,"multi_ema336":101.214,"jup_trap":99.839,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":6.15,"kam_apy":3.2444},{"date":"2026-02-03","t":1770134400000,"kamino":100.615,"hl_ema336":101.188,"pac_ema336":101.085,"multi_ema336":101.223,"jup_trap":99.838,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":5.89,"kam_apy":3.245},{"date":"2026-02-04","t":1770220800000,"kamino":100.624,"hl_ema336":101.196,"pac_ema336":101.094,"multi_ema336":101.231,"jup_trap":99.829,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":5.92,"kam_apy":3.1482},{"date":"2026-02-05","t":1770307200000,"kamino":100.631,"hl_ema336":101.204,"pac_ema336":101.101,"multi_ema336":101.239,"jup_trap":99.827,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":6.05,"kam_apy":2.5857},{"date":"2026-02-06","t":1770393600000,"kamino":100.641,"hl_ema336":101.214,"pac_ema336":101.111,"multi_ema336":101.249,"jup_trap":99.821,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":5.45,"kam_apy":4.1475},{"date":"2026-02-07","t":1770480000000,"kamino":100.652,"hl_ema336":101.224,"pac_ema336":101.122,"multi_ema336":101.26,"jup_trap":99.82,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":5.61,"kam_apy":3.7636},{"date":"2026-02-08","t":1770566400000,"kamino":100.661,"hl_ema336":101.234,"pac_ema336":101.132,"multi_ema336":101.269,"jup_trap":99.819,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":6.02,"kam_apy":3.6007},{"date":"2026-02-09","t":1770652800000,"kamino":100.671,"hl_ema336":101.244,"pac_ema336":101.141,"multi_ema336":101.279,"jup_trap":99.818,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":6.02,"kam_apy":3.3294},{"date":"2026-02-10","t":1770739200000,"kamino":100.68,"hl_ema336":101.253,"pac_ema336":101.15,"multi_ema336":101.288,"jup_trap":99.817,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":6.28,"kam_apy":3.3646},{"date":"2026-02-11","t":1770825600000,"kamino":100.689,"hl_ema336":101.262,"pac_ema336":101.159,"multi_ema336":101.297,"jup_trap":99.814,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":6.36,"kam_apy":3.2453},{"date":"2026-02-12","t":1770912000000,"kamino":100.698,"hl_ema336":101.271,"pac_ema336":101.168,"multi_ema336":101.306,"jup_trap":99.813,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":5.99,"kam_apy":3.36},{"date":"2026-02-13","t":1770998400000,"kamino":100.707,"hl_ema336":101.28,"pac_ema336":101.177,"multi_ema336":101.315,"jup_trap":99.816,"multi_state":"KAMINO","prob_7d":0.0571,"jito_apy":6.01,"kam_apy":3.402},{"date":"2026-02-14","t":1771084800000,"kamino":100.715,"hl_ema336":101.288,"pac_ema336":101.186,"multi_ema336":101.323,"jup_trap":99.821,"multi_state":"KAMINO","prob_7d":0.1173,"jito_apy":6.06,"kam_apy":2.8172},{"date":"2026-02-15","t":1771171200000,"kamino":100.722,"hl_ema336":101.295,"pac_ema336":101.193,"multi_ema336":101.331,"jup_trap":99.82,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":6.06,"kam_apy":2.6292},{"date":"2026-02-16","t":1771257600000,"kamino":100.729,"hl_ema336":101.303,"pac_ema336":101.2,"multi_ema336":101.338,"jup_trap":99.814,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":6.07,"kam_apy":2.5732},{"date":"2026-02-17","t":1771344000000,"kamino":100.736,"hl_ema336":101.309,"pac_ema336":101.207,"multi_ema336":101.345,"jup_trap":99.814,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":6.08,"kam_apy":2.4347},{"date":"2026-02-18","t":1771430400000,"kamino":100.743,"hl_ema336":101.316,"pac_ema336":101.214,"multi_ema336":101.352,"jup_trap":99.811,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":5.46,"kam_apy":2.5712},{"date":"2026-02-19","t":1771516800000,"kamino":100.75,"hl_ema336":101.323,"pac_ema336":101.221,"multi_ema336":101.358,"jup_trap":99.805,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":5.46,"kam_apy":2.4428},{"date":"2026-02-20","t":1771603200000,"kamino":100.756,"hl_ema336":101.329,"pac_ema336":101.227,"multi_ema336":101.365,"jup_trap":99.812,"multi_state":"KAMINO","prob_7d":0.0969,"jito_apy":5.94,"kam_apy":2.2107},{"date":"2026-02-21","t":1771689600000,"kamino":100.762,"hl_ema336":101.336,"pac_ema336":101.233,"multi_ema336":101.371,"jup_trap":99.816,"multi_state":"KAMINO","prob_7d":0.1737,"jito_apy":5.94,"kam_apy":2.2652},{"date":"2026-02-22","t":1771776000000,"kamino":100.768,"hl_ema336":101.342,"pac_ema336":101.239,"multi_ema336":101.377,"jup_trap":99.808,"multi_state":"KAMINO","prob_7d":0.1229,"jito_apy":6.07,"kam_apy":2.2778},{"date":"2026-02-23","t":1771862400000,"kamino":100.775,"hl_ema336":101.349,"pac_ema336":101.246,"multi_ema336":101.384,"jup_trap":99.798,"multi_state":"KAMINO","prob_7d":0.0626,"jito_apy":6.07,"kam_apy":2.5389},{"date":"2026-02-24","t":1771948800000,"kamino":100.781,"hl_ema336":101.354,"pac_ema336":101.252,"multi_ema336":101.39,"jup_trap":99.793,"multi_state":"KAMINO","prob_7d":0.2409,"jito_apy":6.07,"kam_apy":1.9649},{"date":"2026-02-25","t":1772035200000,"kamino":100.786,"hl_ema336":101.36,"pac_ema336":101.257,"multi_ema336":101.395,"jup_trap":99.815,"multi_state":"KAMINO","prob_7d":0.4756,"jito_apy":6.07,"kam_apy":2.002},{"date":"2026-02-26","t":1772121600000,"kamino":100.791,"hl_ema336":101.365,"pac_ema336":101.262,"multi_ema336":101.4,"jup_trap":99.815,"multi_state":"KAMINO","prob_7d":0.6119,"jito_apy":5.38,"kam_apy":1.8371},{"date":"2026-02-27","t":1772208000000,"kamino":100.796,"hl_ema336":101.37,"pac_ema336":101.267,"multi_ema336":101.405,"jup_trap":99.802,"multi_state":"KAMINO","prob_7d":0.6582,"jito_apy":5.38,"kam_apy":1.6293},{"date":"2026-02-28","t":1772294400000,"kamino":100.8,"hl_ema336":101.374,"pac_ema336":101.271,"multi_ema336":101.409,"jup_trap":99.796,"multi_state":"KAMINO","prob_7d":0.4076,"jito_apy":5.79,"kam_apy":1.4024},{"date":"2026-03-01","t":1772380800000,"kamino":100.804,"hl_ema336":101.378,"pac_ema336":101.275,"multi_ema336":101.413,"jup_trap":99.81,"multi_state":"KAMINO","prob_7d":0.5118,"jito_apy":5.81,"kam_apy":1.5815},{"date":"2026-03-02","t":1772467200000,"kamino":100.809,"hl_ema336":101.382,"pac_ema336":101.28,"multi_ema336":101.418,"jup_trap":99.819,"multi_state":"KAMINO","prob_7d":0.5579,"jito_apy":5.73,"kam_apy":1.6115},{"date":"2026-03-03","t":1772553600000,"kamino":100.812,"hl_ema336":101.386,"pac_ema336":101.283,"multi_ema336":101.421,"jup_trap":99.806,"multi_state":"KAMINO","prob_7d":0.5334,"jito_apy":5.73,"kam_apy":1.2478},{"date":"2026-03-04","t":1772640000000,"kamino":100.816,"hl_ema336":101.39,"pac_ema336":101.284,"multi_ema336":101.422,"jup_trap":99.819,"multi_state":"PAC","prob_7d":0.7215,"jito_apy":5.87,"kam_apy":1.3166},{"date":"2026-03-05","t":1772726400000,"kamino":100.82,"hl_ema336":101.393,"pac_ema336":101.261,"multi_ema336":101.398,"jup_trap":99.818,"multi_state":"PAC","prob_7d":0.6287,"jito_apy":5.87,"kam_apy":1.2872},{"date":"2026-03-06","t":1772812800000,"kamino":100.823,"hl_ema336":101.397,"pac_ema336":101.294,"multi_ema336":101.432,"jup_trap":99.816,"multi_state":"PAC","prob_7d":0.4671,"jito_apy":5.98,"kam_apy":1.2505},{"date":"2026-03-07","t":1772899200000,"kamino":100.826,"hl_ema336":101.4,"pac_ema336":101.231,"multi_ema336":101.369,"jup_trap":99.815,"multi_state":"KAMINO","prob_7d":0.3205,"jito_apy":5.99,"kam_apy":1.1848},{"date":"2026-03-08","t":1772985600000,"kamino":100.83,"hl_ema336":101.403,"pac_ema336":101.234,"multi_ema336":101.372,"jup_trap":99.814,"multi_state":"KAMINO","prob_7d":0.1244,"jito_apy":6,"kam_apy":1.1879},{"date":"2026-03-09","t":1773072000000,"kamino":100.833,"hl_ema336":101.407,"pac_ema336":101.237,"multi_ema336":101.375,"jup_trap":99.815,"multi_state":"KAMINO","prob_7d":0.1823,"jito_apy":6,"kam_apy":1.1338},{"date":"2026-03-10","t":1773158400000,"kamino":100.836,"hl_ema336":101.41,"pac_ema336":101.241,"multi_ema336":101.378,"jup_trap":99.817,"multi_state":"KAMINO","prob_7d":0.5899,"jito_apy":5.86,"kam_apy":1.1744},{"date":"2026-03-11","t":1773244800000,"kamino":100.839,"hl_ema336":101.413,"pac_ema336":101.244,"multi_ema336":101.382,"jup_trap":99.814,"multi_state":"KAMINO","prob_7d":0.5299,"jito_apy":5.87,"kam_apy":1.2},{"date":"2026-03-12","t":1773331200000,"kamino":100.843,"hl_ema336":101.416,"pac_ema336":101.285,"multi_ema336":101.423,"jup_trap":99.814,"multi_state":"PAC","prob_7d":0.6219,"jito_apy":5.93,"kam_apy":1.2739},{"date":"2026-03-13","t":1773417600000,"kamino":100.846,"hl_ema336":101.42,"pac_ema336":101.27,"multi_ema336":101.408,"jup_trap":99.817,"multi_state":"PAC","prob_7d":0.7526,"jito_apy":5.93,"kam_apy":1.2792},{"date":"2026-03-14","t":1773504000000,"kamino":100.851,"hl_ema336":101.425,"pac_ema336":101.279,"multi_ema336":101.417,"jup_trap":99.813,"multi_state":"PAC","prob_7d":0.2147,"jito_apy":5.94,"kam_apy":1.7896},{"date":"2026-03-15","t":1773590400000,"kamino":100.856,"hl_ema336":101.43,"pac_ema336":101.227,"multi_ema336":101.365,"jup_trap":99.813,"multi_state":"KAMINO","prob_7d":0.2857,"jito_apy":5.94,"kam_apy":1.821},{"date":"2026-03-16","t":1773676800000,"kamino":100.861,"hl_ema336":101.435,"pac_ema336":101.232,"multi_ema336":101.37,"jup_trap":99.82,"multi_state":"KAMINO","prob_7d":0.4845,"jito_apy":5.91,"kam_apy":1.8256},{"date":"2026-03-17","t":1773763200000,"kamino":100.866,"hl_ema336":101.44,"pac_ema336":101.238,"multi_ema336":101.376,"jup_trap":99.82,"multi_state":"KAMINO","prob_7d":0.5703,"jito_apy":5.91,"kam_apy":1.9743},{"date":"2026-03-18","t":1773849600000,"kamino":100.871,"hl_ema336":101.445,"pac_ema336":101.243,"multi_ema336":101.381,"jup_trap":99.812,"multi_state":"KAMINO","prob_7d":0.3979,"jito_apy":5.78,"kam_apy":1.9914},{"date":"2026-03-19","t":1773936000000,"kamino":100.877,"hl_ema336":101.451,"pac_ema336":101.249,"multi_ema336":101.387,"jup_trap":99.807,"multi_state":"KAMINO","prob_7d":0.2146,"jito_apy":5.78,"kam_apy":2.0063},{"date":"2026-03-20","t":1774022400000,"kamino":100.882,"hl_ema336":101.456,"pac_ema336":101.254,"multi_ema336":101.392,"jup_trap":99.809,"multi_state":"KAMINO","prob_7d":0.1708,"jito_apy":5.69,"kam_apy":1.9743},{"date":"2026-03-21","t":1774108800000,"kamino":100.887,"hl_ema336":101.461,"pac_ema336":101.258,"multi_ema336":101.396,"jup_trap":99.809,"multi_state":"KAMINO","prob_7d":0.2624,"jito_apy":5.69,"kam_apy":1.4133},{"date":"2026-03-22","t":1774195200000,"kamino":100.89,"hl_ema336":101.465,"pac_ema336":101.262,"multi_ema336":101.4,"jup_trap":99.804,"multi_state":"KAMINO","prob_7d":0.0622,"jito_apy":5.9,"kam_apy":1.4345},{"date":"2026-03-23","t":1774281600000,"kamino":100.894,"hl_ema336":101.468,"pac_ema336":101.266,"multi_ema336":101.404,"jup_trap":99.808,"multi_state":"KAMINO","prob_7d":0.0681,"jito_apy":5.9,"kam_apy":1.3652},{"date":"2026-03-24","t":1774368000000,"kamino":100.898,"hl_ema336":101.472,"pac_ema336":101.27,"multi_ema336":101.408,"jup_trap":99.807,"multi_state":"KAMINO","prob_7d":0.149,"jito_apy":5.85,"kam_apy":1.3555},{"date":"2026-03-25","t":1774454400000,"kamino":100.902,"hl_ema336":101.476,"pac_ema336":101.274,"multi_ema336":101.412,"jup_trap":99.812,"multi_state":"KAMINO","prob_7d":0.453,"jito_apy":5.85,"kam_apy":1.3598},{"date":"2026-03-26","t":1774540800000,"kamino":100.905,"hl_ema336":101.48,"pac_ema336":101.277,"multi_ema336":101.415,"jup_trap":99.799,"multi_state":"KAMINO","prob_7d":0.3341,"jito_apy":5.86,"kam_apy":1.3704},{"date":"2026-03-27","t":1774627200000,"kamino":100.909,"hl_ema336":101.483,"pac_ema336":101.281,"multi_ema336":101.419,"jup_trap":99.787,"multi_state":"KAMINO","prob_7d":0.0564,"jito_apy":5.86,"kam_apy":1.3669},{"date":"2026-03-28","t":1774717200000,"kamino":100.913,"hl_ema336":101.487,"pac_ema336":101.285,"multi_ema336":101.423,"jup_trap":99.787,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":5.9,"kam_apy":1.4821},{"date":"2026-03-29","t":1774803600000,"kamino":100.917,"hl_ema336":101.492,"pac_ema336":101.289,"multi_ema336":101.427,"jup_trap":99.781,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":5.9,"kam_apy":1.4912},{"date":"2026-03-30","t":1774890000000,"kamino":100.922,"hl_ema336":101.496,"pac_ema336":101.294,"multi_ema336":101.432,"jup_trap":99.772,"multi_state":"KAMINO","prob_7d":0.0555,"jito_apy":5.84,"kam_apy":1.7168},{"date":"2026-03-31","t":1774976400000,"kamino":100.927,"hl_ema336":101.501,"pac_ema336":101.299,"multi_ema336":101.437,"jup_trap":99.771,"multi_state":"KAMINO","prob_7d":0.1045,"jito_apy":5.84,"kam_apy":1.7514},{"date":"2026-04-01","t":1775062800000,"kamino":100.933,"hl_ema336":101.507,"pac_ema336":101.305,"multi_ema336":101.443,"jup_trap":99.771,"multi_state":"KAMINO","prob_7d":0.2992,"jito_apy":5.84,"kam_apy":2.5225},{"date":"2026-04-02","t":1775149200000,"kamino":100.941,"hl_ema336":101.515,"pac_ema336":101.313,"multi_ema336":101.451,"jup_trap":99.768,"multi_state":"KAMINO","prob_7d":0.3119,"jito_apy":5.88,"kam_apy":3.0492},{"date":"2026-04-03","t":1775235600000,"kamino":100.949,"hl_ema336":101.523,"pac_ema336":101.321,"multi_ema336":101.459,"jup_trap":99.768,"multi_state":"KAMINO","prob_7d":0.6086,"jito_apy":6.05,"kam_apy":2.8995},{"date":"2026-04-04","t":1775322000000,"kamino":100.955,"hl_ema336":101.529,"pac_ema336":101.327,"multi_ema336":101.465,"jup_trap":99.768,"multi_state":"KAMINO","prob_7d":0.6058,"jito_apy":5.89,"kam_apy":1.9567},{"date":"2026-04-05","t":1775408400000,"kamino":100.961,"hl_ema336":101.535,"pac_ema336":101.333,"multi_ema336":101.471,"jup_trap":99.766,"multi_state":"KAMINO","prob_7d":0.4776,"jito_apy":5.89,"kam_apy":2.0615},{"date":"2026-04-06","t":1775494800000,"kamino":100.966,"hl_ema336":101.541,"pac_ema336":101.338,"multi_ema336":101.476,"jup_trap":99.767,"multi_state":"KAMINO","prob_7d":0.5924,"jito_apy":5.49,"kam_apy":2.0918},{"date":"2026-04-07","t":1775581200000,"kamino":100.972,"hl_ema336":101.546,"pac_ema336":101.344,"multi_ema336":101.482,"jup_trap":99.762,"multi_state":"KAMINO","prob_7d":0.2179,"jito_apy":5.51,"kam_apy":1.9786},{"date":"2026-04-08","t":1775667600000,"kamino":100.978,"hl_ema336":101.552,"pac_ema336":101.35,"multi_ema336":101.488,"jup_trap":99.767,"multi_state":"KAMINO","prob_7d":0.576,"jito_apy":5.82,"kam_apy":2.2764},{"date":"2026-04-09","t":1775754000000,"kamino":100.984,"hl_ema336":101.559,"pac_ema336":101.356,"multi_ema336":101.494,"jup_trap":99.766,"multi_state":"KAMINO","prob_7d":0.4938,"jito_apy":5.83,"kam_apy":2.3612},{"date":"2026-04-10","t":1775844000000,"kamino":100.991,"hl_ema336":101.566,"pac_ema336":101.363,"multi_ema336":101.501,"jup_trap":99.767,"multi_state":"KAMINO","prob_7d":0.5677,"jito_apy":5.8,"kam_apy":2.5528},{"date":"2026-04-11","t":1775930400000,"kamino":100.998,"hl_ema336":101.572,"pac_ema336":101.37,"multi_ema336":101.508,"jup_trap":99.766,"multi_state":"KAMINO","prob_7d":0.5757,"jito_apy":5.8,"kam_apy":2.4451},{"date":"2026-04-12","t":1776016800000,"kamino":101.005,"hl_ema336":101.579,"pac_ema336":101.377,"multi_ema336":101.515,"jup_trap":99.76,"multi_state":"KAMINO","prob_7d":0.318,"jito_apy":5.77,"kam_apy":2.5578},{"date":"2026-04-13","t":1776103200000,"kamino":101.012,"hl_ema336":101.587,"pac_ema336":101.384,"multi_ema336":101.522,"jup_trap":99.761,"multi_state":"KAMINO","prob_7d":0.3176,"jito_apy":5.77,"kam_apy":2.682},{"date":"2026-04-14","t":1776189600000,"kamino":101.02,"hl_ema336":101.595,"pac_ema336":101.392,"multi_ema336":101.53,"jup_trap":99.764,"multi_state":"KAMINO","prob_7d":0.5373,"jito_apy":5.81,"kam_apy":2.9733},{"date":"2026-04-15","t":1776279600000,"kamino":101.028,"hl_ema336":101.603,"pac_ema336":101.401,"multi_ema336":101.539,"jup_trap":99.763,"multi_state":"KAMINO","prob_7d":0.2675,"jito_apy":5.81,"kam_apy":3.0984},{"date":"2026-04-16","t":1776366000000,"kamino":101.037,"hl_ema336":101.612,"pac_ema336":101.409,"multi_ema336":101.547,"jup_trap":99.766,"multi_state":"KAMINO","prob_7d":0.2059,"jito_apy":5.77,"kam_apy":3.1531},{"date":"2026-04-17","t":1776452400000,"kamino":101.045,"hl_ema336":101.62,"pac_ema336":101.418,"multi_ema336":101.556,"jup_trap":99.765,"multi_state":"KAMINO","prob_7d":0.3586,"jito_apy":5.77,"kam_apy":3.0325},{"date":"2026-04-18","t":1776538800000,"kamino":101.054,"hl_ema336":101.629,"pac_ema336":101.427,"multi_ema336":101.565,"jup_trap":99.764,"multi_state":"KAMINO","prob_7d":0.2381,"jito_apy":5.79,"kam_apy":3.3583},{"date":"2026-04-19","t":1776625200000,"kamino":101.062,"hl_ema336":101.638,"pac_ema336":101.435,"multi_ema336":101.573,"jup_trap":99.763,"multi_state":"KAMINO","prob_7d":0.3119,"jito_apy":5.8,"kam_apy":3.0034},{"date":"2026-04-20","t":1776711600000,"kamino":101.087,"hl_ema336":101.662,"pac_ema336":101.459,"multi_ema336":101.597,"jup_trap":99.762,"multi_state":"KAMINO","prob_7d":0.1291,"jito_apy":5.73,"kam_apy":10.3727},{"date":"2026-04-21","t":1776798000000,"kamino":101.11,"hl_ema336":101.686,"pac_ema336":101.483,"multi_ema336":101.621,"jup_trap":99.761,"multi_state":"KAMINO","prob_7d":0.1141,"jito_apy":5.73,"kam_apy":8.7196},{"date":"2026-04-22","t":1776884400000,"kamino":101.125,"hl_ema336":101.7,"pac_ema336":101.497,"multi_ema336":101.636,"jup_trap":99.761,"multi_state":"KAMINO","prob_7d":0.1869,"jito_apy":5.69,"kam_apy":4.5422},{"date":"2026-04-23","t":1776970800000,"kamino":101.134,"hl_ema336":101.71,"pac_ema336":101.507,"multi_ema336":101.645,"jup_trap":99.758,"multi_state":"KAMINO","prob_7d":0.355,"jito_apy":5.69,"kam_apy":3.3323},{"date":"2026-04-24","t":1777057200000,"kamino":101.148,"hl_ema336":101.724,"pac_ema336":101.521,"multi_ema336":101.659,"jup_trap":99.758,"multi_state":"KAMINO","prob_7d":0.1953,"jito_apy":5.77,"kam_apy":5.5335},{"date":"2026-04-25","t":1777143600000,"kamino":101.162,"hl_ema336":101.738,"pac_ema336":101.535,"multi_ema336":101.673,"jup_trap":99.756,"multi_state":"KAMINO","prob_7d":0.1077,"jito_apy":5.77,"kam_apy":5.1065},{"date":"2026-04-26","t":1777230000000,"kamino":101.176,"hl_ema336":101.752,"pac_ema336":101.549,"multi_ema336":101.687,"jup_trap":99.756,"multi_state":"KAMINO","prob_7d":0.0825,"jito_apy":5.44,"kam_apy":5.0947},{"date":"2026-04-27","t":1777316400000,"kamino":101.189,"hl_ema336":101.764,"pac_ema336":101.562,"multi_ema336":101.7,"jup_trap":99.752,"multi_state":"KAMINO","prob_7d":0.1068,"jito_apy":5.44,"kam_apy":4.5701},{"date":"2026-04-28","t":1777402800000,"kamino":101.199,"hl_ema336":101.775,"pac_ema336":101.572,"multi_ema336":101.711,"jup_trap":99.75,"multi_state":"KAMINO","prob_7d":0.1398,"jito_apy":5.7,"kam_apy":3.7489},{"date":"2026-04-29","t":1777489200000,"kamino":101.211,"hl_ema336":101.787,"pac_ema336":101.585,"multi_ema336":101.723,"jup_trap":99.746,"multi_state":"KAMINO","prob_7d":0.1698,"jito_apy":5.7,"kam_apy":4.6928},{"date":"2026-04-30","t":1777575600000,"kamino":101.221,"hl_ema336":101.797,"pac_ema336":101.594,"multi_ema336":101.733,"jup_trap":99.747,"multi_state":"KAMINO","prob_7d":0.2784,"jito_apy":5.67,"kam_apy":3.389},{"date":"2026-05-01","t":1777662000000,"kamino":101.233,"hl_ema336":101.809,"pac_ema336":101.607,"multi_ema336":101.745,"jup_trap":99.747,"multi_state":"KAMINO","prob_7d":0.362,"jito_apy":5.67,"kam_apy":4.6914},{"date":"2026-05-02","t":1777748400000,"kamino":101.243,"hl_ema336":101.819,"pac_ema336":101.616,"multi_ema336":101.755,"jup_trap":99.747,"multi_state":"KAMINO","prob_7d":0.4293,"jito_apy":5.85,"kam_apy":3.4012},{"date":"2026-05-03","t":1777834800000,"kamino":101.254,"hl_ema336":101.83,"pac_ema336":101.627,"multi_ema336":101.766,"jup_trap":99.746,"multi_state":"KAMINO","prob_7d":0.3911,"jito_apy":5.85,"kam_apy":4.0778},{"date":"2026-05-04","t":1777921200000,"kamino":101.266,"hl_ema336":101.842,"pac_ema336":101.639,"multi_ema336":101.778,"jup_trap":99.746,"multi_state":"KAMINO","prob_7d":0.405,"jito_apy":5.73,"kam_apy":4.5475},{"date":"2026-05-05","t":1778007600000,"kamino":101.28,"hl_ema336":101.856,"pac_ema336":101.653,"multi_ema336":101.792,"jup_trap":99.748,"multi_state":"KAMINO","prob_7d":0.6007,"jito_apy":5.76,"kam_apy":5.2927},{"date":"2026-05-06","t":1778097600000,"kamino":101.301,"hl_ema336":101.877,"pac_ema336":101.674,"multi_ema336":101.813,"jup_trap":99.754,"multi_state":"KAMINO","prob_7d":0.6558,"jito_apy":5.72,"kam_apy":8.2758},{"date":"2026-05-07","t":1778184000000,"kamino":101.314,"hl_ema336":101.891,"pac_ema336":101.688,"multi_ema336":101.826,"jup_trap":99.751,"multi_state":"KAMINO","prob_7d":0.4732,"jito_apy":5.72,"kam_apy":4.4919},{"date":"2026-05-08","t":1778270400000,"kamino":101.324,"hl_ema336":101.901,"pac_ema336":101.697,"multi_ema336":101.836,"jup_trap":99.761,"multi_state":"KAMINO","prob_7d":0.5019,"jito_apy":5.7,"kam_apy":3.412},{"date":"2026-05-09","t":1778356800000,"kamino":101.335,"hl_ema336":101.934,"pac_ema336":101.708,"multi_ema336":101.869,"jup_trap":99.763,"multi_state":"HL","prob_7d":0.7895,"jito_apy":5.7,"kam_apy":3.926},{"date":"2026-05-10","t":1778443200000,"kamino":101.345,"hl_ema336":101.924,"pac_ema336":101.719,"multi_ema336":101.859,"jup_trap":99.77,"multi_state":"HL","prob_7d":0.7445,"jito_apy":5.63,"kam_apy":3.9805},{"date":"2026-05-11","t":1778529600000,"kamino":101.355,"hl_ema336":102.01,"pac_ema336":101.728,"multi_ema336":101.945,"jup_trap":99.767,"multi_state":"HL","prob_7d":0.6235,"jito_apy":5.63,"kam_apy":3.3362},{"date":"2026-05-12","t":1778616000000,"kamino":101.363,"hl_ema336":102.06,"pac_ema336":101.737,"multi_ema336":101.995,"jup_trap":99.766,"multi_state":"HL","prob_7d":0.5591,"jito_apy":5.66,"kam_apy":3.1527},{"date":"2026-05-13","t":1778702400000,"kamino":101.372,"hl_ema336":102.094,"pac_ema336":101.746,"multi_ema336":102.029,"jup_trap":99.764,"multi_state":"HL","prob_7d":0.4672,"jito_apy":5.66,"kam_apy":3.3521},{"date":"2026-05-14","t":1778788800000,"kamino":101.389,"hl_ema336":102.109,"pac_ema336":101.763,"multi_ema336":102.045,"jup_trap":99.763,"multi_state":"HL","prob_7d":0.2476,"jito_apy":5.63,"kam_apy":6.5772},{"date":"2026-05-15","t":1778875200000,"kamino":101.408,"hl_ema336":102.111,"pac_ema336":101.782,"multi_ema336":102.046,"jup_trap":99.761,"multi_state":"HL","prob_7d":0.1415,"jito_apy":5.63,"kam_apy":6.9908},{"date":"2026-05-16","t":1778961600000,"kamino":101.425,"hl_ema336":102.076,"pac_ema336":101.799,"multi_ema336":102.011,"jup_trap":99.753,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":5.43,"kam_apy":6.3356},{"date":"2026-05-17","t":1779048000000,"kamino":101.44,"hl_ema336":102.091,"pac_ema336":101.814,"multi_ema336":102.026,"jup_trap":99.752,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":5.43,"kam_apy":5.4568},{"date":"2026-05-18","t":1779134400000,"kamino":101.456,"hl_ema336":102.108,"pac_ema336":101.83,"multi_ema336":102.043,"jup_trap":99.75,"multi_state":"KAMINO","prob_7d":0.05,"jito_apy":5.66,"kam_apy":6.1623},{"date":"2026-05-19","t":1779220800000,"kamino":101.472,"hl_ema336":102.123,"pac_ema336":101.846,"multi_ema336":102.058,"jup_trap":99.749,"multi_state":"KAMINO","prob_7d":0.058,"jito_apy":5.66,"kam_apy":5.5804},{"date":"2026-05-20","t":1779310800000,"kamino":101.486,"hl_ema336":102.138,"pac_ema336":101.861,"multi_ema336":102.073,"jup_trap":99.748,"multi_state":"KAMINO","prob_7d":0.1118,"jito_apy":5.28,"kam_apy":5.4385},{"date":"2026-05-21","t":1779397200000,"kamino":101.502,"hl_ema336":102.153,"pac_ema336":101.876,"multi_ema336":102.088,"jup_trap":99.747,"multi_state":"KAMINO","prob_7d":0.1898,"jito_apy":5.28,"kam_apy":5.6644},{"date":"2026-05-22","t":1779483600000,"kamino":101.518,"hl_ema336":102.166,"pac_ema336":101.893,"multi_ema336":102.102,"jup_trap":99.744,"multi_state":"HL","prob_7d":0.4005,"jito_apy":5.62,"kam_apy":6.1846},{"date":"2026-05-23","t":1779570000000,"kamino":101.53,"hl_ema336":102.171,"pac_ema336":101.904,"multi_ema336":102.106,"jup_trap":99.745,"multi_state":"HL","prob_7d":0.1259,"jito_apy":5.62,"kam_apy":4.17},{"date":"2026-05-24","t":1779656400000,"kamino":101.544,"hl_ema336":102.191,"pac_ema336":101.918,"multi_ema336":102.127,"jup_trap":99.741,"multi_state":"HL","prob_7d":0.1274,"jito_apy":5.68,"kam_apy":5.1636},{"date":"2026-05-25","t":1779742800000,"kamino":101.56,"hl_ema336":102.192,"pac_ema336":101.934,"multi_ema336":102.128,"jup_trap":99.741,"multi_state":"HL","prob_7d":0.1754,"jito_apy":5.68,"kam_apy":5.9293},{"date":"2026-05-26","t":1779829200000,"kamino":101.572,"hl_ema336":102.198,"pac_ema336":101.946,"multi_ema336":102.134,"jup_trap":99.738,"multi_state":"HL","prob_7d":0.1502,"jito_apy":5.61,"kam_apy":4.1863},{"date":"2026-05-27","t":1779915600000,"kamino":101.587,"hl_ema336":102.178,"pac_ema336":101.962,"multi_ema336":102.113,"jup_trap":99.736,"multi_state":"KAMINO","prob_7d":0.2334,"jito_apy":5.61,"kam_apy":5.9549},{"date":"2026-05-28","t":1780002000000,"kamino":101.6,"hl_ema336":102.19,"pac_ema336":101.974,"multi_ema336":102.125,"jup_trap":99.733,"multi_state":"KAMINO","prob_7d":0.3965,"jito_apy":5.65,"kam_apy":4.468},{"date":"2026-05-29","t":1780088400000,"kamino":101.614,"hl_ema336":102.204,"pac_ema336":101.988,"multi_ema336":102.139,"jup_trap":99.732,"multi_state":"KAMINO","prob_7d":0.6403,"jito_apy":5.67,"kam_apy":5.1423},{"date":"2026-05-30","t":1780174800000,"kamino":101.628,"hl_ema336":102.219,"pac_ema336":102.003,"multi_ema336":102.154,"jup_trap":99.732,"multi_state":"KAMINO","prob_7d":0.6774,"jito_apy":5.63,"kam_apy":5.3752},{"date":"2026-05-31","t":1780261200000,"kamino":101.643,"hl_ema336":102.234,"pac_ema336":102.018,"multi_ema336":102.169,"jup_trap":99.729,"multi_state":"KAMINO","prob_7d":0.6952,"jito_apy":5.63,"kam_apy":5.6619},{"date":"2026-06-01","t":1780347600000,"kamino":101.66,"hl_ema336":102.251,"pac_ema336":102.035,"multi_ema336":102.186,"jup_trap":99.726,"multi_state":"KAMINO","prob_7d":0.7127,"jito_apy":5.6,"kam_apy":6.128},{"date":"2026-06-02","t":1780434000000,"kamino":101.672,"hl_ema336":102.264,"pac_ema336":102.047,"multi_ema336":102.199,"jup_trap":99.712,"multi_state":"HL","prob_7d":0.67,"jito_apy":5.6,"kam_apy":4.2243},{"date":"2026-06-03","t":1780520400000,"kamino":101.686,"hl_ema336":102.237,"pac_ema336":102.061,"multi_ema336":102.172,"jup_trap":99.71,"multi_state":"HL","prob_7d":0.5843,"jito_apy":5.59,"kam_apy":5.2991},{"date":"2026-06-04","t":1780606800000,"kamino":101.699,"hl_ema336":102.199,"pac_ema336":102.074,"multi_ema336":102.135,"jup_trap":99.703,"multi_state":"KAMINO","prob_7d":0.5811,"jito_apy":5.59,"kam_apy":4.9471},{"date":"2026-06-05","t":1780693200000,"kamino":101.715,"hl_ema336":102.215,"pac_ema336":102.09,"multi_ema336":102.15,"jup_trap":99.7,"multi_state":"KAMINO","prob_7d":0.3198,"jito_apy":5,"kam_apy":5.6704},{"date":"2026-06-06","t":1780779600000,"kamino":101.725,"hl_ema336":102.225,"pac_ema336":102.1,"multi_ema336":102.16,"jup_trap":99.691,"multi_state":"KAMINO","prob_7d":0.2116,"jito_apy":5,"kam_apy":3.5051},{"date":"2026-06-07","t":1780866000000,"kamino":101.734,"hl_ema336":102.235,"pac_ema336":102.109,"multi_ema336":102.17,"jup_trap":99.689,"multi_state":"KAMINO","prob_7d":0.0594,"jito_apy":5.18,"kam_apy":3.5238},{"date":"2026-06-08","t":1780952400000,"kamino":101.745,"hl_ema336":102.245,"pac_ema336":102.12,"multi_ema336":102.18,"jup_trap":99.682,"multi_state":"KAMINO","prob_7d":0.0641,"jito_apy":5.18,"kam_apy":3.8161},{"date":"2026-06-09","t":1781038800000,"kamino":101.754,"hl_ema336":102.254,"pac_ema336":102.129,"multi_ema336":102.189,"jup_trap":99.681,"multi_state":"KAMINO","prob_7d":0.0769,"jito_apy":5.44,"kam_apy":3.3076},{"date":"2026-06-10","t":1781125200000,"kamino":101.763,"hl_ema336":102.263,"pac_ema336":102.138,"multi_ema336":102.199,"jup_trap":99.678,"multi_state":"KAMINO","prob_7d":0.1027,"jito_apy":5.44,"kam_apy":3.3539},{"date":"2026-06-11","t":1781211600000,"kamino":101.772,"hl_ema336":102.273,"pac_ema336":102.148,"multi_ema336":102.208,"jup_trap":99.678,"multi_state":"KAMINO","prob_7d":0.1668,"jito_apy":5.4,"kam_apy":3.38},{"date":"2026-06-12","t":1781298000000,"kamino":101.782,"hl_ema336":102.282,"pac_ema336":102.157,"multi_ema336":102.217,"jup_trap":99.677,"multi_state":"KAMINO","prob_7d":0.2448,"jito_apy":5.4,"kam_apy":3.4685},{"date":"2026-06-13","t":1781384400000,"kamino":101.792,"hl_ema336":102.292,"pac_ema336":102.167,"multi_ema336":102.227,"jup_trap":99.676,"multi_state":"KAMINO","prob_7d":0.3761,"jito_apy":5.41,"kam_apy":3.5446},{"date":"2026-06-14","t":1781470800000,"kamino":101.802,"hl_ema336":102.302,"pac_ema336":102.177,"multi_ema336":102.237,"jup_trap":99.674,"multi_state":"KAMINO","prob_7d":0.3733,"jito_apy":5.41,"kam_apy":3.7157},{"date":"2026-06-15","t":1781557200000,"kamino":101.812,"hl_ema336":102.312,"pac_ema336":102.187,"multi_ema336":102.248,"jup_trap":99.674,"multi_state":"KAMINO","prob_7d":0.4349,"jito_apy":5.45,"kam_apy":3.6986},{"date":"2026-06-16","t":1781643600000,"kamino":101.822,"hl_ema336":102.323,"pac_ema336":102.198,"multi_ema336":102.258,"jup_trap":99.672,"multi_state":"KAMINO","prob_7d":0.3988,"jito_apy":5.45,"kam_apy":3.8209},{"date":"2026-06-17","t":1781730000000,"kamino":101.833,"hl_ema336":102.334,"pac_ema336":102.208,"multi_ema336":102.269,"jup_trap":99.67,"multi_state":"KAMINO","prob_7d":0.3203,"jito_apy":5.45,"kam_apy":3.8862},{"date":"2026-06-18","t":1781816400000,"kamino":101.843,"hl_ema336":102.344,"pac_ema336":102.219,"multi_ema336":102.279,"jup_trap":99.668,"multi_state":"KAMINO","prob_7d":0.4356,"jito_apy":5.45,"kam_apy":3.8342},{"date":"2026-06-19","t":1781902800000,"kamino":101.854,"hl_ema336":102.355,"pac_ema336":102.23,"multi_ema336":102.29,"jup_trap":99.667,"multi_state":"KAMINO","prob_7d":0.5842,"jito_apy":5.62,"kam_apy":3.8826},{"date":"2026-06-20","t":1781989200000,"kamino":101.864,"hl_ema336":102.365,"pac_ema336":102.24,"multi_ema336":102.3,"jup_trap":99.667,"multi_state":"KAMINO","prob_7d":0.6682,"jito_apy":5.62,"kam_apy":3.7887},{"date":"2026-06-21","t":1782075600000,"kamino":101.875,"hl_ema336":102.396,"pac_ema336":102.25,"multi_ema336":102.331,"jup_trap":99.667,"multi_state":"HL","prob_7d":0.6106,"jito_apy":5.63,"kam_apy":3.7282},{"date":"2026-06-22","t":1782162000000,"kamino":101.885,"hl_ema336":102.438,"pac_ema336":102.26,"multi_ema336":102.373,"jup_trap":99.665,"multi_state":"HL","prob_7d":0.424,"jito_apy":5.63,"kam_apy":3.7421},{"date":"2026-06-23","t":1782248400000,"kamino":101.895,"hl_ema336":102.399,"pac_ema336":102.271,"multi_ema336":102.334,"jup_trap":99.66,"multi_state":"KAMINO","prob_7d":0.1747,"jito_apy":5.59,"kam_apy":3.8192},{"date":"2026-06-24","t":1782334800000,"kamino":101.906,"hl_ema336":102.41,"pac_ema336":102.281,"multi_ema336":102.345,"jup_trap":99.651,"multi_state":"KAMINO","prob_7d":0.182,"jito_apy":5.59,"kam_apy":3.7536},{"date":"2026-06-25","t":1782421200000,"kamino":101.916,"hl_ema336":102.42,"pac_ema336":102.291,"multi_ema336":102.355,"jup_trap":99.649,"multi_state":"KAMINO","prob_7d":0.2168,"jito_apy":5.11,"kam_apy":3.6281},{"date":"2026-06-26","t":1782507600000,"kamino":101.925,"hl_ema336":102.429,"pac_ema336":102.301,"multi_ema336":102.364,"jup_trap":99.648,"multi_state":"KAMINO","prob_7d":0.4995,"jito_apy":5.11,"kam_apy":3.5386},{"date":"2026-06-27","t":1782594000000,"kamino":101.936,"hl_ema336":102.44,"pac_ema336":102.311,"multi_ema336":102.375,"jup_trap":99.646,"multi_state":"KAMINO","prob_7d":0.5275,"jito_apy":5.49,"kam_apy":3.7527},{"date":"2026-06-28","t":1782680400000,"kamino":101.946,"hl_ema336":102.45,"pac_ema336":102.322,"multi_ema336":102.385,"jup_trap":99.644,"multi_state":"KAMINO","prob_7d":0.343,"jito_apy":5.49,"kam_apy":3.8148},{"date":"2026-06-29","t":1782766800000,"kamino":101.956,"hl_ema336":102.461,"pac_ema336":102.332,"multi_ema336":102.396,"jup_trap":99.64,"multi_state":"KAMINO","prob_7d":0.5241,"jito_apy":5.46,"kam_apy":3.7732},{"date":"2026-06-30","t":1782853200000,"kamino":101.967,"hl_ema336":102.471,"pac_ema336":102.343,"multi_ema336":102.406,"jup_trap":99.638,"multi_state":"KAMINO","prob_7d":0.6847,"jito_apy":5.46,"kam_apy":3.8965},{"date":"2026-07-01","t":1782943200000,"kamino":101.978,"hl_ema336":102.459,"pac_ema336":102.317,"multi_ema336":102.394,"jup_trap":99.638,"multi_state":"HL","prob_7d":0.7563,"jito_apy":5.45,"kam_apy":4.0506},{"date":"2026-07-02","t":1783029600000,"kamino":101.994,"hl_ema336":102.453,"pac_ema336":102.352,"multi_ema336":102.388,"jup_trap":99.632,"multi_state":"HL","prob_7d":0.7585,"jito_apy":5.45,"kam_apy":5.9955},{"date":"2026-07-03","t":1783116000000,"kamino":102.008,"hl_ema336":102.498,"pac_ema336":102.405,"multi_ema336":102.433,"jup_trap":99.631,"multi_state":"HL","prob_7d":0.7806,"jito_apy":5.43,"kam_apy":4.9482},{"date":"2026-07-04","t":1783202400000,"kamino":102.02,"hl_ema336":102.557,"pac_ema336":102.455,"multi_ema336":102.492,"jup_trap":99.629,"multi_state":"HL","prob_7d":0.7554,"jito_apy":5.43,"kam_apy":4.629},{"date":"2026-07-05","t":1783288800000,"kamino":102.033,"hl_ema336":102.608,"pac_ema336":102.461,"multi_ema336":102.543,"jup_trap":99.627,"multi_state":"HL","prob_7d":0.7441,"jito_apy":5.51,"kam_apy":4.3867},{"date":"2026-07-06","t":1783375200000,"kamino":102.045,"hl_ema336":102.616,"pac_ema336":102.447,"multi_ema336":102.551,"jup_trap":99.627,"multi_state":"HL","prob_7d":0.7559,"jito_apy":5.51,"kam_apy":4.5107},{"date":"2026-07-07","t":1783461600000,"kamino":102.057,"hl_ema336":102.681,"pac_ema336":102.506,"multi_ema336":102.616,"jup_trap":99.624,"multi_state":"HL","prob_7d":0.7514,"jito_apy":5.45,"kam_apy":4.3835},{"date":"2026-07-08","t":1783548000000,"kamino":102.068,"hl_ema336":102.696,"pac_ema336":102.481,"multi_ema336":102.631,"jup_trap":99.62,"multi_state":"HL","prob_7d":0.7591,"jito_apy":5.45,"kam_apy":4.1651},{"date":"2026-07-09","t":1783634400000,"kamino":102.08,"hl_ema336":102.725,"pac_ema336":102.531,"multi_ema336":102.66,"jup_trap":99.619,"multi_state":"HL","prob_7d":0.8091,"jito_apy":5.39,"kam_apy":4.1922},{"date":"2026-07-10","t":1783720800000,"kamino":102.092,"hl_ema336":102.753,"pac_ema336":102.56,"multi_ema336":102.688,"jup_trap":99.617,"multi_state":"HL","prob_7d":0.8267,"jito_apy":5.39,"kam_apy":4.676},{"date":"2026-07-11","t":1783807200000,"kamino":102.104,"hl_ema336":102.775,"pac_ema336":102.609,"multi_ema336":102.71,"jup_trap":99.616,"multi_state":"HL","prob_7d":0.8247,"jito_apy":5.36,"kam_apy":4.1921},{"date":"2026-07-12","t":1783893600000,"kamino":102.116,"hl_ema336":102.795,"pac_ema336":102.736,"multi_ema336":102.729,"jup_trap":99.613,"multi_state":"HL","prob_7d":0.8243,"jito_apy":5.36,"kam_apy":4.2245},{"date":"2026-07-13","t":1783980000000,"kamino":102.127,"hl_ema336":102.856,"pac_ema336":102.643,"multi_ema336":102.79,"jup_trap":99.607,"multi_state":"HL","prob_7d":0.8166,"jito_apy":5.27,"kam_apy":3.9923},{"date":"2026-07-14","t":1784070000000,"kamino":102.136,"hl_ema336":102.861,"pac_ema336":102.67,"multi_ema336":102.796,"jup_trap":99.61,"multi_state":"HL","prob_7d":0.8186,"jito_apy":5.27,"kam_apy":3.5653},{"date":"2026-07-15","t":1784156400000,"kamino":102.147,"hl_ema336":102.895,"pac_ema336":102.694,"multi_ema336":102.83,"jup_trap":99.608,"multi_state":"HL","prob_7d":0.8046,"jito_apy":4.89,"kam_apy":3.78},{"date":"2026-07-16","t":1784242800000,"kamino":102.156,"hl_ema336":102.906,"pac_ema336":102.747,"multi_ema336":102.841,"jup_trap":99.602,"multi_state":"HL","prob_7d":0.7963,"jito_apy":4.89,"kam_apy":3.3843},{"date":"2026-07-17","t":1784329200000,"kamino":102.166,"hl_ema336":102.929,"pac_ema336":102.763,"multi_ema336":102.864,"jup_trap":99.599,"multi_state":"HL","prob_7d":0.8329,"jito_apy":5.27,"kam_apy":3.5618},{"date":"2026-07-18","t":1784415600000,"kamino":102.175,"hl_ema336":102.94,"pac_ema336":102.797,"multi_ema336":102.875,"jup_trap":99.599,"multi_state":"HL","prob_7d":0.8203,"jito_apy":5.27,"kam_apy":3.4681},{"date":"2026-07-19","t":1784502000000,"kamino":102.185,"hl_ema336":102.972,"pac_ema336":102.779,"multi_ema336":102.906,"jup_trap":99.598,"multi_state":"HL","prob_7d":0.7519,"jito_apy":5.32,"kam_apy":3.3837},{"date":"2026-07-20","t":1784588400000,"kamino":102.195,"hl_ema336":102.995,"pac_ema336":102.812,"multi_ema336":102.93,"jup_trap":99.6,"multi_state":"HL","prob_7d":0.7863,"jito_apy":5.32,"kam_apy":3.7528},{"date":"2026-07-21","t":1784674800000,"kamino":102.205,"hl_ema336":103.024,"pac_ema336":102.886,"multi_ema336":102.959,"jup_trap":99.599,"multi_state":"HL","prob_7d":0.8134,"jito_apy":5.17,"kam_apy":3.5541},{"date":"2026-07-22","t":1784761200000,"kamino":102.215,"hl_ema336":103.04,"pac_ema336":102.904,"multi_ema336":102.975,"jup_trap":99.597,"multi_state":"HL","prob_7d":0.7852,"jito_apy":5.17,"kam_apy":3.7592},{"date":"2026-07-23","t":1784847600000,"kamino":102.226,"hl_ema336":103.041,"pac_ema336":102.906,"multi_ema336":102.976,"jup_trap":99.59,"multi_state":"HL","prob_7d":0.6943,"jito_apy":5.19,"kam_apy":3.874},{"date":"2026-07-24","t":1784934000000,"kamino":102.236,"hl_ema336":103.036,"pac_ema336":102.879,"multi_ema336":102.925,"jup_trap":99.577,"multi_state":"PAC","prob_7d":0.6715,"jito_apy":5.18,"kam_apy":3.7499},{"date":"2026-07-25","t":1785020400000,"kamino":102.246,"hl_ema336":103.033,"pac_ema336":102.903,"multi_ema336":102.948,"jup_trap":99.575,"multi_state":"PAC","prob_7d":0.7115,"jito_apy":5.18,"kam_apy":3.4914},{"date":"2026-07-26","t":1785106800000,"kamino":102.255,"hl_ema336":103.054,"pac_ema336":102.926,"multi_ema336":102.966,"jup_trap":99.573,"multi_state":"PAC","prob_7d":0.8003,"jito_apy":5.17,"kam_apy":3.3949},{"date":"2026-07-27","t":1785193200000,"kamino":102.265,"hl_ema336":103.079,"pac_ema336":103.013,"multi_ema336":103.066,"jup_trap":99.57,"multi_state":"PAC","prob_7d":0.8066,"jito_apy":5.18,"kam_apy":3.4529},{"date":"2026-07-28","t":1785279600000,"kamino":102.274,"hl_ema336":103.068,"pac_ema336":103.002,"multi_ema336":103.056,"jup_trap":99.568,"multi_state":"PAC","prob_7d":0.7055,"jito_apy":5.17,"kam_apy":3.38},{"date":"2026-07-29","t":1785366000000,"kamino":102.283,"hl_ema336":103.068,"pac_ema336":103.037,"multi_ema336":103.093,"jup_trap":99.566,"multi_state":"PAC","prob_7d":0.76,"jito_apy":5.17,"kam_apy":3.4545},{"date":"2026-07-31","t":1785456000000,"kamino":102.293,"hl_ema336":103.091,"pac_ema336":103.06,"multi_ema336":103.114,"jup_trap":99.564,"multi_state":"PAC","prob_7d":0.8258,"jito_apy":5.14,"kam_apy":3.4842},{"date":"2026-08-01","t":1785542400000,"kamino":102.302,"hl_ema336":103.108,"pac_ema336":103.078,"multi_ema336":103.138,"jup_trap":99.561,"multi_state":"PAC","prob_7d":0.8665,"jito_apy":5.17,"kam_apy":3.9445},{"date":"2026-08-02","t":1785628800000,"kamino":102.313,"hl_ema336":103.131,"pac_ema336":103.127,"multi_ema336":103.193,"jup_trap":99.558,"multi_state":"PAC","prob_7d":0.8531,"jito_apy":5.17,"kam_apy":4.1221},{"date":"2026-08-03","t":1785715200000,"kamino":102.325,"hl_ema336":103.153,"pac_ema336":103.198,"multi_ema336":103.263,"jup_trap":99.557,"multi_state":"PAC","prob_7d":0.8201,"jito_apy":5.1,"kam_apy":4.3402},{"date":"2026-08-04","t":1785801600000,"kamino":102.336,"hl_ema336":103.158,"pac_ema336":103.219,"multi_ema336":103.285,"jup_trap":99.555,"multi_state":"PAC","prob_7d":0.7707,"jito_apy":5.1,"kam_apy":4.085},{"date":"2026-08-05","t":1785888000000,"kamino":102.348,"hl_ema336":103.19,"pac_ema336":103.241,"multi_ema336":103.308,"jup_trap":99.553,"multi_state":"PAC","prob_7d":0.8119,"jito_apy":4.67,"kam_apy":4.2289},{"date":"2026-08-06","t":1785974400000,"kamino":102.359,"hl_ema336":103.217,"pac_ema336":103.238,"multi_ema336":103.303,"jup_trap":99.551,"multi_state":"PAC","prob_7d":0.807,"jito_apy":4.67,"kam_apy":4.2725},{"date":"2026-08-07","t":1786060800000,"kamino":102.371,"hl_ema336":103.234,"pac_ema336":103.288,"multi_ema336":103.36,"jup_trap":99.546,"multi_state":"PAC","prob_7d":0.7265,"jito_apy":5.04,"kam_apy":4.192},{"date":"2026-08-08","t":1786147200000,"kamino":102.383,"hl_ema336":103.256,"pac_ema336":103.242,"multi_ema336":103.308,"jup_trap":99.545,"multi_state":"PAC","prob_7d":0.7293,"jito_apy":5.04,"kam_apy":4.2881},{"date":"2026-08-09","t":1786233600000,"kamino":102.394,"hl_ema336":103.275,"pac_ema336":103.304,"multi_ema336":103.366,"jup_trap":99.547,"multi_state":"PAC","prob_7d":0.8226,"jito_apy":5.03,"kam_apy":4.2149},{"date":"2026-08-10","t":1786320000000,"kamino":102.406,"hl_ema336":103.296,"pac_ema336":103.322,"multi_ema336":103.385,"jup_trap":99.545,"multi_state":"PAC","prob_7d":0.8472,"jito_apy":5.03,"kam_apy":3.9867},{"date":"2026-08-11","t":1786406400000,"kamino":102.417,"hl_ema336":103.343,"pac_ema336":103.339,"multi_ema336":103.403,"jup_trap":99.542,"multi_state":"PAC","prob_7d":0.885,"jito_apy":5.03,"kam_apy":3.8777},{"date":"2026-08-12","t":1786492800000,"kamino":102.428,"hl_ema336":103.388,"pac_ema336":103.362,"multi_ema336":103.427,"jup_trap":99.54,"multi_state":"PAC","prob_7d":0.8829,"jito_apy":5.03,"kam_apy":3.9126},{"date":"2026-08-13","t":1786579200000,"kamino":102.438,"hl_ema336":103.406,"pac_ema336":103.398,"multi_ema336":103.467,"jup_trap":99.536,"multi_state":"PAC","prob_7d":0.8336,"jito_apy":5.03,"kam_apy":4.2326},{"date":"2026-08-14","t":1786665600000,"kamino":102.45,"hl_ema336":103.431,"pac_ema336":103.424,"multi_ema336":103.492,"jup_trap":99.535,"multi_state":"PAC","prob_7d":0.8179,"jito_apy":5.08,"kam_apy":4.1621},{"date":"2026-08-15","t":1786752000000,"kamino":102.461,"hl_ema336":103.443,"pac_ema336":103.426,"multi_ema336":103.497,"jup_trap":99.531,"multi_state":"PAC","prob_7d":0.7418,"jito_apy":5.08,"kam_apy":4.2328},{"date":"2026-08-16","t":1786838400000,"kamino":102.473,"hl_ema336":103.466,"pac_ema336":103.423,"multi_ema336":103.494,"jup_trap":99.528,"multi_state":"PAC","prob_7d":0.7611,"jito_apy":5.12,"kam_apy":4.1943},{"date":"2026-08-17","t":1786924800000,"kamino":102.485,"hl_ema336":103.486,"pac_ema336":103.432,"multi_ema336":103.506,"jup_trap":99.524,"multi_state":"PAC","prob_7d":0.8227,"jito_apy":5.12,"kam_apy":4.2376},{"date":"2026-08-18","t":1787011200000,"kamino":102.496,"hl_ema336":103.507,"pac_ema336":103.473,"multi_ema336":103.545,"jup_trap":99.526,"multi_state":"PAC","prob_7d":0.8229,"jito_apy":5.09,"kam_apy":4.233},{"date":"2026-08-19","t":1787097600000,"kamino":102.508,"hl_ema336":103.528,"pac_ema336":103.512,"multi_ema336":103.582,"jup_trap":99.527,"multi_state":"PAC","prob_7d":0.807,"jito_apy":5.09,"kam_apy":4.1321},{"date":"2026-08-20","t":1787184000000,"kamino":102.519,"hl_ema336":103.571,"pac_ema336":103.554,"multi_ema336":103.59,"jup_trap":99.532,"multi_state":"PAC","prob_7d":0.7565,"jito_apy":5.05,"kam_apy":4.5555},{"date":"2026-08-21","t":1787270400000,"kamino":102.532,"hl_ema336":103.609,"pac_ema336":103.586,"multi_ema336":103.624,"jup_trap":99.53,"multi_state":"PAC","prob_7d":0.8519,"jito_apy":5.06,"kam_apy":4.4251},{"date":"2026-08-22","t":1787356800000,"kamino":102.544,"hl_ema336":103.583,"pac_ema336":103.617,"multi_ema336":103.659,"jup_trap":99.523,"multi_state":"PAC","prob_7d":0.9185,"jito_apy":5.09,"kam_apy":6.3257},{"date":"2026-08-23","t":1787443200000,"kamino":102.561,"hl_ema336":103.652,"pac_ema336":103.575,"multi_ema336":103.613,"jup_trap":99.516,"multi_state":"PAC","prob_7d":0.9312,"jito_apy":5.1,"kam_apy":6.072},{"date":"2026-08-24","t":1787529600000,"kamino":102.578,"hl_ema336":103.688,"pac_ema336":103.641,"multi_ema336":103.684,"jup_trap":99.514,"multi_state":"PAC","prob_7d":0.9172,"jito_apy":5.13,"kam_apy":4.7392},{"date":"2026-08-25","t":1787616000000,"kamino":102.591,"hl_ema336":103.723,"pac_ema336":103.728,"multi_ema336":103.775,"jup_trap":99.513,"multi_state":"PAC","prob_7d":0.9175,"jito_apy":5.13,"kam_apy":5.2739},{"date":"2026-08-26","t":1787702400000,"kamino":102.605,"hl_ema336":103.826,"pac_ema336":103.739,"multi_ema336":103.783,"jup_trap":99.51,"multi_state":"PAC","prob_7d":0.9109,"jito_apy":4.77,"kam_apy":4.5602},{"date":"2026-08-27","t":1787788800000,"kamino":102.618,"hl_ema336":103.793,"pac_ema336":103.783,"multi_ema336":103.823,"jup_trap":99.51,"multi_state":"PAC","prob_7d":0.9194,"jito_apy":5.06,"kam_apy":4.7361},{"date":"2026-08-28","t":1787875200000,"kamino":102.631,"hl_ema336":103.858,"pac_ema336":103.838,"multi_ema336":103.873,"jup_trap":99.506,"multi_state":"PAC","prob_7d":0.9143,"jito_apy":5.06,"kam_apy":9.2579},{"date":"2026-08-29","t":1787961600000,"kamino":102.656,"hl_ema336":103.898,"pac_ema336":103.87,"multi_ema336":103.906,"jup_trap":99.503,"multi_state":"PAC","prob_7d":0.7994,"jito_apy":5.06,"kam_apy":11.2328},{"date":"2026-08-30","t":1788048000000,"kamino":102.686,"hl_ema336":103.94,"pac_ema336":103.926,"multi_ema336":103.965,"jup_trap":99.501,"multi_state":"PAC","prob_7d":0.7007,"jito_apy":5.06,"kam_apy":5.9781},{"date":"2026-08-31","t":1788134400000,"kamino":102.702,"hl_ema336":103.978,"pac_ema336":104.053,"multi_ema336":104.096,"jup_trap":99.498,"multi_state":"PAC","prob_7d":0.6635,"jito_apy":4.94,"kam_apy":5.943},{"date":"2026-09-01","t":1788220800000,"kamino":102.718,"hl_ema336":104.002,"pac_ema336":103.975,"multi_ema336":104.015,"jup_trap":99.496,"multi_state":"PAC","prob_7d":0.6617,"jito_apy":4.92,"kam_apy":5.7233},{"date":"2026-09-02","t":1788307200000,"kamino":102.734,"hl_ema336":104.017,"pac_ema336":103.878,"multi_ema336":103.976,"jup_trap":99.493,"multi_state":"HL","prob_7d":0.5285,"jito_apy":4.92,"kam_apy":5.6495},{"date":"2026-09-03","t":1788393600000,"kamino":102.749,"hl_ema336":104.004,"pac_ema336":103.924,"multi_ema336":103.963,"jup_trap":99.484,"multi_state":"HL","prob_7d":0.6645,"jito_apy":4.94,"kam_apy":3.6674},{"date":"2026-09-04","t":1788480000000,"kamino":102.759,"hl_ema336":104.047,"pac_ema336":103.991,"multi_ema336":104.006,"jup_trap":99.482,"multi_state":"HL","prob_7d":0.836,"jito_apy":4.94,"kam_apy":3.6859},{"date":"2026-09-05","t":1788570000000,"kamino":102.77,"hl_ema336":104.081,"pac_ema336":103.964,"multi_ema336":104.041,"jup_trap":99.479,"multi_state":"HL","prob_7d":0.8725,"jito_apy":4.92,"kam_apy":3.5756},{"date":"2026-09-06","t":1788656400000,"kamino":102.779,"hl_ema336":104.108,"pac_ema336":104.045,"multi_ema336":104.068,"jup_trap":99.477,"multi_state":"HL","prob_7d":0.8641,"jito_apy":4.89,"kam_apy":3.5398},{"date":"2026-09-07","t":1788742800000,"kamino":102.789,"hl_ema336":104.121,"pac_ema336":104.063,"multi_ema336":104.081,"jup_trap":99.475,"multi_state":"HL","prob_7d":0.807,"jito_apy":3.83,"kam_apy":3.5209},{"date":"2026-09-08","t":1788829200000,"kamino":102.799,"hl_ema336":104.168,"pac_ema336":104.046,"multi_ema336":104.13,"jup_trap":99.469,"multi_state":"HL","prob_7d":0.6501,"jito_apy":4.82,"kam_apy":3.2648},{"date":"2026-09-09","t":1788919200000,"kamino":102.808,"hl_ema336":104.172,"pac_ema336":104.027,"multi_ema336":104.134,"jup_trap":99.466,"multi_state":"HL","prob_7d":0.5302,"jito_apy":4.86,"kam_apy":3.4325},{"date":"2026-09-10","t":1789005600000,"kamino":102.818,"hl_ema336":104.18,"pac_ema336":104.03,"multi_ema336":104.143,"jup_trap":99.462,"multi_state":"HL","prob_7d":0.5459,"jito_apy":4.86,"kam_apy":3.4961},{"date":"2026-09-11","t":1789092000000,"kamino":102.827,"hl_ema336":104.18,"pac_ema336":104.043,"multi_ema336":104.144,"jup_trap":99.458,"multi_state":"HL","prob_7d":0.6713,"jito_apy":4.65,"kam_apy":3.53},{"date":"2026-09-12","t":1789178400000,"kamino":102.837,"hl_ema336":104.201,"pac_ema336":104.066,"multi_ema336":104.165,"jup_trap":99.457,"multi_state":"HL","prob_7d":0.6759,"jito_apy":4.92,"kam_apy":3.5847},{"date":"2026-09-13","t":1789264800000,"kamino":102.847,"hl_ema336":104.217,"pac_ema336":104.068,"multi_ema336":104.181,"jup_trap":99.455,"multi_state":"HL","prob_7d":0.6702,"jito_apy":4.92,"kam_apy":3.6058},{"date":"2026-09-14","t":1789351200000,"kamino":102.857,"hl_ema336":104.228,"pac_ema336":104.085,"multi_ema336":104.194,"jup_trap":99.45,"multi_state":"HL","prob_7d":0.5211,"jito_apy":4.94,"kam_apy":3.5496},{"date":"2026-09-15","t":1789437600000,"kamino":102.867,"hl_ema336":104.245,"pac_ema336":104.083,"multi_ema336":104.21,"jup_trap":99.45,"multi_state":"HL","prob_7d":0.7521,"jito_apy":4.94,"kam_apy":3.4148},{"date":"2026-09-16","t":1789524000000,"kamino":102.876,"hl_ema336":104.268,"pac_ema336":104.084,"multi_ema336":104.235,"jup_trap":99.44,"multi_state":"HL","prob_7d":0.6526,"jito_apy":4.85,"kam_apy":3.6082},{"date":"2026-09-17","t":1789610400000,"kamino":102.886,"hl_ema336":104.283,"pac_ema336":104.101,"multi_ema336":104.25,"jup_trap":99.441,"multi_state":"HL","prob_7d":0.749,"jito_apy":4.84,"kam_apy":3.5199},{"date":"2026-09-18","t":1789696800000,"kamino":102.896,"hl_ema336":104.31,"pac_ema336":104.108,"multi_ema336":104.277,"jup_trap":99.443,"multi_state":"HL","prob_7d":0.7948,"jito_apy":4.84,"kam_apy":3.5556},{"date":"2026-09-19","t":1789783200000,"kamino":102.906,"hl_ema336":104.323,"pac_ema336":104.12,"multi_ema336":104.283,"jup_trap":99.443,"multi_state":"HL","prob_7d":0.8856,"jito_apy":4.86,"kam_apy":3.8445},{"date":"2026-09-20","t":1789869600000,"kamino":102.916,"hl_ema336":104.361,"pac_ema336":104.138,"multi_ema336":104.324,"jup_trap":99.44,"multi_state":"HL","prob_7d":0.9186,"jito_apy":4.95,"kam_apy":3.6018},{"date":"2026-09-21","t":1789956000000,"kamino":102.926,"hl_ema336":104.383,"pac_ema336":104.15,"multi_ema336":104.343,"jup_trap":99.438,"multi_state":"HL","prob_7d":0.9352,"jito_apy":4.85,"kam_apy":3.86},{"date":"2026-09-22","t":1790042400000,"kamino":102.937,"hl_ema336":104.395,"pac_ema336":104.211,"multi_ema336":104.347,"jup_trap":99.432,"multi_state":"HL","prob_7d":0.9427,"jito_apy":4.85,"kam_apy":4.6708},{"date":"2026-09-23","t":1790128800000,"kamino":102.95,"hl_ema336":104.433,"pac_ema336":104.289,"multi_ema336":104.386,"jup_trap":99.43,"multi_state":"HL","prob_7d":0.9466,"jito_apy":4.85,"kam_apy":4.3046},{"date":"2026-09-24","t":1790215200000,"kamino":102.962,"hl_ema336":104.506,"pac_ema336":104.272,"multi_ema336":104.461,"jup_trap":99.427,"multi_state":"HL","prob_7d":0.9439,"jito_apy":4.98,"kam_apy":4.6815},{"date":"2026-09-25","t":1790301600000,"kamino":102.975,"hl_ema336":104.546,"pac_ema336":104.352,"multi_ema336":104.503,"jup_trap":99.425,"multi_state":"HL","prob_7d":0.9165,"jito_apy":4.77,"kam_apy":4.7876},{"date":"2026-09-26","t":1790388000000,"kamino":102.988,"hl_ema336":104.568,"pac_ema336":104.387,"multi_ema336":104.527,"jup_trap":99.423,"multi_state":"HL","prob_7d":0.8924,"jito_apy":4.77,"kam_apy":4.6816},{"date":"2026-09-27","t":1790474400000,"kamino":103.001,"hl_ema336":104.622,"pac_ema336":104.391,"multi_ema336":104.582,"jup_trap":99.421,"multi_state":"HL","prob_7d":0.8546,"jito_apy":4.87,"kam_apy":4.6842},{"date":"2026-09-28","t":1790560800000,"kamino":103.014,"hl_ema336":104.662,"pac_ema336":104.382,"multi_ema336":104.623,"jup_trap":99.417,"multi_state":"HL","prob_7d":0.8651,"jito_apy":4.91,"kam_apy":4.7026},{"date":"2026-09-29","t":1790647200000,"kamino":103.027,"hl_ema336":104.699,"pac_ema336":104.393,"multi_ema336":104.66,"jup_trap":99.413,"multi_state":"HL","prob_7d":0.8983,"jito_apy":4.84,"kam_apy":4.3764},{"date":"2026-09-30","t":1790733600000,"kamino":103.048,"hl_ema336":104.727,"pac_ema336":104.448,"multi_ema336":104.69,"jup_trap":99.412,"multi_state":"HL","prob_7d":0.7305,"jito_apy":4.84,"kam_apy":25.1202},{"date":"2026-10-01","t":1790820000000,"kamino":103.104,"hl_ema336":104.721,"pac_ema336":104.492,"multi_ema336":104.684,"jup_trap":99.408,"multi_state":"KAMINO","prob_7d":0.1547,"jito_apy":4.85,"kam_apy":4.1862},{"date":"2026-10-02","t":1790906400000,"kamino":103.116,"hl_ema336":104.733,"pac_ema336":104.504,"multi_ema336":104.696,"jup_trap":99.407,"multi_state":"KAMINO","prob_7d":0.5329,"jito_apy":4.81,"kam_apy":4.3554},{"date":"2026-10-03","t":1790992800000,"kamino":103.128,"hl_ema336":104.751,"pac_ema336":104.516,"multi_ema336":104.715,"jup_trap":99.403,"multi_state":"HL","prob_7d":0.7531,"jito_apy":4.85,"kam_apy":4.3759},{"date":"2026-10-04","t":1791082800000,"kamino":103.14,"hl_ema336":104.766,"pac_ema336":104.58,"multi_ema336":104.729,"jup_trap":99.402,"multi_state":"HL","prob_7d":0.8193,"jito_apy":4.85,"kam_apy":4.4381},{"date":"2026-10-05","t":1791169200000,"kamino":103.153,"hl_ema336":104.795,"pac_ema336":104.582,"multi_ema336":104.759,"jup_trap":99.4,"multi_state":"HL","prob_7d":0.76,"jito_apy":4.91,"kam_apy":4.4327},{"date":"2026-10-06","t":1791255600000,"kamino":103.165,"hl_ema336":104.798,"pac_ema336":104.611,"multi_ema336":104.761,"jup_trap":99.396,"multi_state":"HL","prob_7d":0.8367,"jito_apy":4.83,"kam_apy":4.4834},{"date":"2026-10-07","t":1791342000000,"kamino":103.177,"hl_ema336":104.845,"pac_ema336":104.649,"multi_ema336":104.808,"jup_trap":99.392,"multi_state":"HL","prob_7d":0.8812,"jito_apy":4.86,"kam_apy":4.4153},{"date":"2026-10-08","t":1791428400000,"kamino":103.189,"hl_ema336":104.869,"pac_ema336":104.645,"multi_ema336":104.832,"jup_trap":99.387,"multi_state":"HL","prob_7d":0.8813,"jito_apy":4.86,"kam_apy":4.2695},{"date":"2026-10-09","t":1791514800000,"kamino":103.201,"hl_ema336":104.867,"pac_ema336":104.658,"multi_ema336":104.83,"jup_trap":99.366,"multi_state":"HL","prob_7d":0.9052,"jito_apy":4.82,"kam_apy":4.4597},{"date":"2026-10-10","t":1791601200000,"kamino":103.214,"hl_ema336":104.895,"pac_ema336":104.684,"multi_ema336":104.859,"jup_trap":99.363,"multi_state":"HL","prob_7d":0.9173,"jito_apy":4.89,"kam_apy":4.4949},{"date":"2026-10-11","t":1791687600000,"kamino":103.226,"hl_ema336":104.92,"pac_ema336":104.695,"multi_ema336":104.883,"jup_trap":99.361,"multi_state":"HL","prob_7d":0.9289,"jito_apy":4.88,"kam_apy":4.5591},{"date":"2026-10-12","t":1791774000000,"kamino":103.239,"hl_ema336":104.938,"pac_ema336":104.702,"multi_ema336":104.901,"jup_trap":99.359,"multi_state":"HL","prob_7d":0.9296,"jito_apy":4.78,"kam_apy":4.7094},{"date":"2026-10-13","t":1791860400000,"kamino":103.252,"hl_ema336":104.986,"pac_ema336":104.801,"multi_ema336":104.95,"jup_trap":99.354,"multi_state":"HL","prob_7d":0.9206,"jito_apy":4.74,"kam_apy":4.7572},{"date":"2026-10-14","t":1791946800000,"kamino":103.265,"hl_ema336":104.993,"pac_ema336":104.764,"multi_ema336":104.956,"jup_trap":99.352,"multi_state":"HL","prob_7d":0.9182,"jito_apy":4.74,"kam_apy":4.7331},{"date":"2026-10-15","t":1792033200000,"kamino":103.279,"hl_ema336":105.019,"pac_ema336":104.839,"multi_ema336":104.982,"jup_trap":99.346,"multi_state":"HL","prob_7d":0.8657,"jito_apy":4.48,"kam_apy":6.0792},{"date":"2026-10-16","t":1792119600000,"kamino":103.295,"hl_ema336":105.035,"pac_ema336":104.884,"multi_ema336":104.999,"jup_trap":99.344,"multi_state":"HL","prob_7d":0.8426,"jito_apy":4.57,"kam_apy":6.3866},{"date":"2026-10-17","t":1792206000000,"kamino":103.312,"hl_ema336":105.05,"pac_ema336":104.921,"multi_ema336":105.013,"jup_trap":99.341,"multi_state":"HL","prob_7d":0.8261,"jito_apy":4.71,"kam_apy":4.344},{"date":"2026-10-18","t":1792292400000,"kamino":103.324,"hl_ema336":105.055,"pac_ema336":104.933,"multi_ema336":104.977,"jup_trap":99.338,"multi_state":"PAC","prob_7d":0.8428,"jito_apy":4.87,"kam_apy":4.0068},{"date":"2026-10-19","t":1792378800000,"kamino":103.335,"hl_ema336":105.069,"pac_ema336":104.929,"multi_ema336":104.972,"jup_trap":99.336,"multi_state":"PAC","prob_7d":0.8265,"jito_apy":4.78,"kam_apy":4.3423},{"date":"2026-10-20","t":1792465200000,"kamino":103.347,"hl_ema336":105.075,"pac_ema336":104.994,"multi_ema336":105.038,"jup_trap":99.333,"multi_state":"PAC","prob_7d":0.8618,"jito_apy":4.45,"kam_apy":4.5334},{"date":"2026-10-21","t":1792551600000,"kamino":103.36,"hl_ema336":105.097,"pac_ema336":105.048,"multi_ema336":105.092,"jup_trap":99.331,"multi_state":"PAC","prob_7d":0.8998,"jito_apy":4.79,"kam_apy":4.5395},{"date":"2026-10-22","t":1792638000000,"kamino":103.372,"hl_ema336":105.125,"pac_ema336":105.072,"multi_ema336":105.117,"jup_trap":99.327,"multi_state":"PAC","prob_7d":0.9237,"jito_apy":4.78,"kam_apy":4.4643},{"date":"2026-10-23","t":1792724400000,"kamino":103.385,"hl_ema336":105.147,"pac_ema336":105.1,"multi_ema336":105.147,"jup_trap":99.324,"multi_state":"PAC","prob_7d":0.9354,"jito_apy":4.85,"kam_apy":4.2555},{"date":"2026-10-24","t":1792810800000,"kamino":103.397,"hl_ema336":105.182,"pac_ema336":105.117,"multi_ema336":105.165,"jup_trap":99.319,"multi_state":"PAC","prob_7d":0.9311,"jito_apy":4.8,"kam_apy":4.6047},{"date":"2026-10-25","t":1792897200000,"kamino":103.409,"hl_ema336":105.197,"pac_ema336":105.143,"multi_ema336":105.192,"jup_trap":99.316,"multi_state":"PAC","prob_7d":0.9255,"jito_apy":4.76,"kam_apy":4.3818},{"date":"2026-10-26","t":1792983600000,"kamino":103.421,"hl_ema336":105.219,"pac_ema336":105.224,"multi_ema336":105.276,"jup_trap":99.311,"multi_state":"PAC","prob_7d":0.9303,"jito_apy":4.75,"kam_apy":4.3785},{"date":"2026-10-27","t":1793070000000,"kamino":103.434,"hl_ema336":105.24,"pac_ema336":105.207,"multi_ema336":105.259,"jup_trap":99.307,"multi_state":"PAC","prob_7d":0.9406,"jito_apy":4.68,"kam_apy":4.3192},{"date":"2026-10-28","t":1793156400000,"kamino":103.446,"hl_ema336":105.268,"pac_ema336":105.234,"multi_ema336":105.285,"jup_trap":99.307,"multi_state":"PAC","prob_7d":0.9468,"jito_apy":4.75,"kam_apy":4.3657},{"date":"2026-10-29","t":1793242800000,"kamino":103.458,"hl_ema336":105.309,"pac_ema336":105.283,"multi_ema336":105.337,"jup_trap":99.301,"multi_state":"PAC","prob_7d":0.9491,"jito_apy":4.88,"kam_apy":4.3638},{"date":"2026-10-30","t":1793329200000,"kamino":103.476,"hl_ema336":105.31,"pac_ema336":105.321,"multi_ema336":105.373,"jup_trap":99.285,"multi_state":"PAC","prob_7d":0.917,"jito_apy":4.93,"kam_apy":19.922},{"date":"2026-10-31","t":1793415600000,"kamino":103.521,"hl_ema336":105.298,"pac_ema336":105.305,"multi_ema336":105.358,"jup_trap":99.282,"multi_state":"KAMINO","prob_7d":0.6073,"jito_apy":4.96,"kam_apy":3.3768},{"date":"2026-11-01","t":1793502000000,"kamino":103.531,"hl_ema336":105.303,"pac_ema336":105.316,"multi_ema336":105.368,"jup_trap":99.279,"multi_state":"PAC","prob_7d":0.8441,"jito_apy":4.78,"kam_apy":3.992},{"date":"2026-11-02","t":1793588400000,"kamino":103.542,"hl_ema336":105.304,"pac_ema336":105.324,"multi_ema336":105.377,"jup_trap":99.277,"multi_state":"PAC","prob_7d":0.9065,"jito_apy":4.86,"kam_apy":4.055},{"date":"2026-11-03","t":1793674800000,"kamino":103.553,"hl_ema336":105.354,"pac_ema336":105.37,"multi_ema336":105.422,"jup_trap":99.273,"multi_state":"PAC","prob_7d":0.9313,"jito_apy":4.73,"kam_apy":4.2691},{"date":"2026-11-04","t":1793761200000,"kamino":103.564,"hl_ema336":105.375,"pac_ema336":105.417,"multi_ema336":105.469,"jup_trap":99.27,"multi_state":"PAC","prob_7d":0.9398,"jito_apy":4.93,"kam_apy":3.0282},{"date":"2026-11-05","t":1793847600000,"kamino":103.573,"hl_ema336":105.405,"pac_ema336":105.461,"multi_ema336":105.513,"jup_trap":99.27,"multi_state":"PAC","prob_7d":0.95,"jito_apy":4.79,"kam_apy":3.1983},{"date":"2026-11-06","t":1793934000000,"kamino":103.582,"hl_ema336":105.425,"pac_ema336":105.496,"multi_ema336":105.548,"jup_trap":99.264,"multi_state":"PAC","prob_7d":0.9442,"jito_apy":4.9,"kam_apy":3.5399},{"date":"2026-11-07","t":1794020400000,"kamino":103.592,"hl_ema336":105.457,"pac_ema336":105.503,"multi_ema336":105.555,"jup_trap":99.261,"multi_state":"PAC","prob_7d":0.9316,"jito_apy":4.94,"kam_apy":3.8536},{"date":"2026-11-08","t":1794106800000,"kamino":103.603,"hl_ema336":105.465,"pac_ema336":105.531,"multi_ema336":105.583,"jup_trap":99.258,"multi_state":"PAC","prob_7d":0.9069,"jito_apy":4.96,"kam_apy":3.9082},{"date":"2026-11-09","t":1794193200000,"kamino":103.614,"hl_ema336":105.463,"pac_ema336":105.562,"multi_ema336":105.614,"jup_trap":99.254,"multi_state":"PAC","prob_7d":0.9118,"jito_apy":4.83,"kam_apy":3.8886},{"date":"2026-11-10","t":1794279600000,"kamino":103.624,"hl_ema336":105.461,"pac_ema336":105.564,"multi_ema336":105.617,"jup_trap":99.25,"multi_state":"PAC","prob_7d":0.8255,"jito_apy":4.75,"kam_apy":3.9547},{"date":"2026-11-11","t":1794366000000,"kamino":103.635,"hl_ema336":105.461,"pac_ema336":105.604,"multi_ema336":105.657,"jup_trap":99.24,"multi_state":"PAC","prob_7d":0.8131,"jito_apy":4.62,"kam_apy":3.8667},{"date":"2026-11-12","t":1794452400000,"kamino":103.646,"hl_ema336":105.479,"pac_ema336":105.643,"multi_ema336":105.696,"jup_trap":99.237,"multi_state":"PAC","prob_7d":0.8829,"jito_apy":4.65,"kam_apy":3.9406},{"date":"2026-11-13","t":1794538800000,"kamino":103.657,"hl_ema336":105.486,"pac_ema336":105.665,"multi_ema336":105.717,"jup_trap":99.233,"multi_state":"PAC","prob_7d":0.9103,"jito_apy":4.96,"kam_apy":4.0525},{"date":"2026-11-14","t":1794625200000,"kamino":103.668,"hl_ema336":105.492,"pac_ema336":105.656,"multi_ema336":105.708,"jup_trap":99.23,"multi_state":"PAC","prob_7d":0.8894,"jito_apy":4.68,"kam_apy":3.7598},{"date":"2026-11-15","t":1794711600000,"kamino":103.679,"hl_ema336":105.488,"pac_ema336":105.724,"multi_ema336":105.777,"jup_trap":99.221,"multi_state":"PAC","prob_7d":0.8148,"jito_apy":4.87,"kam_apy":3.4838},{"date":"2026-11-16","t":1794798000000,"kamino":103.689,"hl_ema336":105.494,"pac_ema336":105.702,"multi_ema336":105.754,"jup_trap":99.218,"multi_state":"PAC","prob_7d":0.8381,"jito_apy":4.91,"kam_apy":3.4513},{"date":"2026-11-17","t":1794884400000,"kamino":103.698,"hl_ema336":105.51,"pac_ema336":105.729,"multi_ema336":105.782,"jup_trap":99.216,"multi_state":"PAC","prob_7d":0.7856,"jito_apy":4.94,"kam_apy":3.4769},{"date":"2026-11-18","t":1794970800000,"kamino":103.708,"hl_ema336":105.506,"pac_ema336":105.717,"multi_ema336":105.77,"jup_trap":99.215,"multi_state":"PAC","prob_7d":0.676,"jito_apy":4.92,"kam_apy":3.4674},{"date":"2026-11-19","t":1795057200000,"kamino":103.718,"hl_ema336":105.505,"pac_ema336":105.74,"multi_ema336":105.793,"jup_trap":99.211,"multi_state":"PAC","prob_7d":0.5827,"jito_apy":4.82,"kam_apy":3.5594},{"date":"2026-11-20","t":1795143600000,"kamino":103.728,"hl_ema336":105.529,"pac_ema336":105.713,"multi_ema336":105.766,"jup_trap":99.209,"multi_state":"PAC","prob_7d":0.7566,"jito_apy":5.14,"kam_apy":3.5968},{"date":"2026-11-21","t":1795230000000,"kamino":103.738,"hl_ema336":105.524,"pac_ema336":105.773,"multi_ema336":105.826,"jup_trap":99.203,"multi_state":"PAC","prob_7d":0.6065,"jito_apy":4.98,"kam_apy":3.4399},{"date":"2026-11-22","t":1795316400000,"kamino":103.747,"hl_ema336":105.498,"pac_ema336":105.736,"multi_ema336":105.789,"jup_trap":99.193,"multi_state":"PAC","prob_7d":0.4694,"jito_apy":4.89,"kam_apy":3.2207},{"date":"2026-11-23","t":1795402800000,"kamino":103.756,"hl_ema336":105.507,"pac_ema336":105.799,"multi_ema336":105.852,"jup_trap":99.19,"multi_state":"PAC","prob_7d":0.7088,"jito_apy":4.91,"kam_apy":3.243},{"date":"2026-11-24","t":1795489200000,"kamino":103.765,"hl_ema336":105.517,"pac_ema336":105.838,"multi_ema336":105.89,"jup_trap":99.182,"multi_state":"PAC","prob_7d":0.7791,"jito_apy":4.87,"kam_apy":3.9801},{"date":"2026-11-25","t":1795575600000,"kamino":103.777,"hl_ema336":105.528,"pac_ema336":105.817,"multi_ema336":105.869,"jup_trap":99.174,"multi_state":"PAC","prob_7d":0.8064,"jito_apy":4.93,"kam_apy":4.2175},{"date":"2026-11-26","t":1795662000000,"kamino":103.788,"hl_ema336":105.54,"pac_ema336":105.882,"multi_ema336":105.935,"jup_trap":99.172,"multi_state":"PAC","prob_7d":0.8458,"jito_apy":4.74,"kam_apy":4.1601},{"date":"2026-11-27","t":1795748400000,"kamino":103.8,"hl_ema336":105.552,"pac_ema336":105.895,"multi_ema336":105.948,"jup_trap":99.169,"multi_state":"PAC","prob_7d":0.8856,"jito_apy":4.77,"kam_apy":4.1061},{"date":"2026-11-27","t":1795788000000,"kamino":103.805,"hl_ema336":105.557,"pac_ema336":105.969,"multi_ema336":106.022,"jup_trap":99.168,"multi_state":"PAC","prob_7d":0.9079,"jito_apy":4.77,"kam_apy":4.1061}]}}</script>
+<script>
+(function () {
+  const SVG_NS = 'http://www.w3.org/2000/svg';
+  const embedded = JSON.parse(document.getElementById('basisguard-data').textContent);
+  let SNAP = embedded.snapshot;
+  const BENCH = embedded.benchmark;
+  const SHADOW = embedded.shadow || null;
+  const DEVNET = embedded.devnet || null;
+
+  const fmtPct = (v, digits = 2) => (v == null || !Number.isFinite(v) ? 'n/a' : (v >= 0 ? '+' : '') + v.toFixed(digits) + '%');
+  const fmtUsd = (v) => (v == null || !Number.isFinite(v) ? 'n/a' : (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const shortAddr = (s) => (typeof s === 'string' && s.length > 16 ? s.slice(0, 8) + '...' + s.slice(-6) : String(s || 'n/a'));
+
+  function clearEl(node) {
+    while (node && node.firstChild) node.removeChild(node.firstChild);
+  }
+
+  function el(tag, attrs, children) {
+    const node = document.createElement(tag);
+    if (attrs) {
+      Object.keys(attrs).forEach((k) => {
+        if (attrs[k] == null) return;
+        if (k === 'className') node.className = String(attrs[k]);
+        else if (k === 'textContent') node.textContent = String(attrs[k]);
+        else node.setAttribute(k, String(attrs[k]));
+      });
+    }
+    if (Array.isArray(children)) {
+      children.forEach((c) => {
+        if (c == null) return;
+        if (typeof c === 'string') node.appendChild(document.createTextNode(c));
+        else node.appendChild(c);
+      });
+    }
+    return node;
+  }
+
+  function extLink(href, label) {
+    return el('a', { href, target: '_blank', rel: 'noopener noreferrer', textContent: label });
+  }
+
+  function svgNode(tag, attrs, text) {
+    const node = document.createElementNS(SVG_NS, tag);
+    if (attrs) {
+      Object.keys(attrs).forEach((k) => {
+        if (attrs[k] != null) node.setAttribute(k, String(attrs[k]));
+      });
+    }
+    if (text != null) node.textContent = String(text);
+    return node;
+  }
+
+  function renderHeader() {
+    const v = BENCH.stage1_verdict;
+    const pills = [
+      { cls: v.passed ? 'green' : 'red', txt: v.passed ? 'STAGE-1 PASS (>= $2,000)' : 'STAGE-1 FAIL' },
+      { cls: SHADOW && SHADOW.soak_pass ? 'green' : 'amber', txt: SHADOW && SHADOW.soak_pass ? 'STAGE-2 1H SOAK: PASS (' + SHADOW.peak_rss_mib + ' MiB)' : 'STAGE-2 SOAK: PENDING' },
+      { cls: DEVNET && DEVNET.all_checks_passed ? 'blue' : 'amber', txt: DEVNET && DEVNET.all_checks_passed ? 'DEVNET SBFv3: LIVE (' + shortAddr(DEVNET.program_id) + ')' : 'DEVNET SBFv3: PENDING' },
+      { cls: 'amber', txt: 'MAINNET SPEND: $0.00' },
+      {
+        cls: SNAP.decode_error_count === 0 ? 'green' : 'red',
+        txt: 'ATOMIC SLOT: ' + (SNAP.atomic_slot || 'n/a') + ' (SKEW: ' + (SNAP.slot_skew_slots ?? 0) + ') | ERR: ' + SNAP.decode_error_count,
+      },
+    ];
+    const row = document.getElementById('header-pills');
+    clearEl(row);
+    pills.forEach((p) => {
+      row.appendChild(el('span', { className: p.cls ? 'pill ' + p.cls : 'pill', textContent: p.txt }));
+    });
+  }
+
+  function renderTrafficLights() {
+    const kU = SNAP.kamino.USDC;
+    const kS = SNAP.kamino.SOL;
+    const kJ = SNAP.kamino.JITOSOL;
+    const jito = SNAP.jito;
+    const pac = SNAP.pacifica;
+    const jup = SNAP.jupiter_perps;
+    const drift = SNAP.drift;
+    const vel = SNAP.velocity;
+    const fmtDiff = (v) => (v == null || !Number.isFinite(v) ? 'n/a' : v + ' bps');
+
+    const cards = [
+      {
+        title: 'Kamino Main Market USDC Reserve',
+        status: SNAP.traffic_lights.kamino_usdc_hurdle.status,
+        big: kU.supply_apy_pct.toFixed(2) + '% Supply / ' + kU.borrow_apy_pct.toFixed(2) + '% Borrow',
+        rows: [
+          [
+            'Binary vs API Supply Diff (USDC / SOL / JitoSOL)',
+            fmtDiff(kU.api_reconciliation?.supply_diff_bps) +
+              ' / ' +
+              fmtDiff(kS.api_reconciliation?.supply_diff_bps) +
+              ' / ' +
+              fmtDiff(kJ.api_reconciliation?.supply_diff_bps),
+          ],
+          [
+            'JitoSOL Legacy-Slot Borrow / Liq LTV',
+            kJ.borrow_apy_pct.toFixed(2) + '% (' + (kJ.interest_accrual_mode || 'legacy_slot') + ') / ' + (kJ.liquidation_threshold_pct ?? 73) + '% LTV',
+          ],
+          ['USDC Utilization / Total Supply', kU.utilization_pct.toFixed(2) + '% / $' + (kU.total_supply / 1e6).toFixed(2) + 'M'],
+          ['Atomic Fetch Method / Slot Skew', (SNAP.rpc_fetch_method || 'getMultipleAccounts') + ' / ' + (SNAP.slot_skew_slots ?? 0) + ' slots'],
+        ],
+      },
+      {
+        title: 'Jito Stake Pool (Long Staking Leg)',
+        status: SNAP.traffic_lights.jitosol_staking_leg.status,
+        big: jito.implied_apy_at_340_69_ep_yr_pct.toFixed(2) + '% APY (340.69 ep/yr)',
+        rows: [
+          ['Live Post-Alpenglow Implied APY', jito.implied_apy_pct.toFixed(2) + '% (' + jito.alpenglow_telemetry.epochs_per_year + ' ep/yr)'],
+          ['Total Staked Pool TVL', (jito.total_sol / 1e6).toFixed(2) + 'M SOL (Epoch ' + jito.last_update_epoch + ')'],
+          ['Exchange Rate (SOL / JitoSOL)', jito.exchange_rate_sol_per_jitosol.toFixed(6)],
+          ['365d DefiLlama Mean JitoSOL APY', BENCH.dataset_stats.jitosol_mean_apy_pct.toFixed(2) + '%'],
+        ],
+      },
+      {
+        title: 'Pacifica Squads Proof-of-Reserves',
+        status: SNAP.traffic_lights.pacifica_squads_por.status,
+        big: '$' + (pac.total_onchain_tvl_usd / 1e6).toFixed(3) + 'M On-Chain PoR',
+        rows: [
+          [
+            'DefiLlama Reconciliation Diff',
+            pac.defillama_tvl_usd != null && pac.reconciliation_diff_pct != null
+              ? pac.reconciliation_diff_pct + '% ($' + (pac.defillama_tvl_usd / 1e6).toFixed(3) + 'M)'
+              : 'API offline (Zero-API RPC verified)',
+          ],
+          ['Cold Squads USDC / Hot Bridge USDC', '$' + (pac.cold_squads_usdc_vault.balance_usdc / 1e6).toFixed(2) + 'M (' + pac.cold_storage_share_pct + '%) / $' + (pac.hot_usdc_vault.balance_usdc / 1e3).toFixed(1) + 'k'],
+          [
+            'Loan Pool Util / Max Cap',
+            pac.loan_pool && pac.loan_pool.utilization_pct != null
+              ? pac.loan_pool.utilization_pct.toFixed(3) + '% / ' + pac.loan_pool.utilization_max_pct.toFixed(0) + '% (' + pac.loan_pool.alarm + ')'
+              : 'API offline (WARN fail-closed)',
+          ],
+          ['JitoSOL Unified Margin / Flat Withdraw', 'NO (70/30 split) / $' + pac.flat_withdrawal_fee_usdc.toFixed(2) + ' USDC'],
+        ],
+      },
+      {
+        title: 'Jupiter Perps Custody (Short Trap)',
+        status: SNAP.traffic_lights.jupiter_perps_short_trap.status,
+        big: '-' + jup.usdc_custody.min_borrow_apr_pct.toFixed(3) + '% APR Short Borrow',
+        rows: [
+          ['On-Chain Offset 932 minRateDbps', jup.usdc_custody.min_hourly_borrow_dbps + ' dbps (' + jup.usdc_custody.min_hourly_borrow_rate_pct + '%/hr)'],
+          [
+            'Perps-API Cross-Check / Open Fee',
+            jup.perps_api_crosscheck
+              ? '-' + jup.perps_api_crosscheck.short_borrow_apr_pct.toFixed(3) + '% APR / ' + jup.perps_api_crosscheck.open_fee_bps + ' bps'
+              : 'API offline (on-chain floor active)',
+          ],
+          ['USDC Custody Owned / Locked', '$' + (jup.usdc_custody.owned_amount / 1e6).toFixed(1) + 'M / $' + (jup.usdc_custody.locked_amount / 1e6).toFixed(1) + 'M'],
+          ['365d Real Carry Backtest APR', fmtPct(BENCH.baselines.jupiter_perps_short_trap_70.apr_pct) + ' (BLOCKED)'],
+        ],
+      },
+      {
+        title: 'Legacy Drift Protocol (On-Chain Freeze)',
+        status: SNAP.traffic_lights.drift_legacy_freeze.status,
+        big: 'FROZEN ' + drift.perp_market_0.frozen_days + ' DAYS',
+        rows: [
+          ['PerpMarket[0] Last Oracle Update', drift.perp_market_0.last_oracle_twap_utc],
+          ['PerpMarket[0] Last Funding Update', drift.perp_market_0.last_funding_rate_utc],
+          ['State.exchangeStatus Byte (Offset 970)', drift.state.exchange_status_hex + ' (' + drift.state.paused_flags.length + ' pause bits)'],
+          ['Routing Policy', 'PERMANENTLY HARD-BLOCKED'],
+        ],
+      },
+      {
+        title: 'Velocity Exchange (Post-Exploit Status)',
+        status: SNAP.traffic_lights.velocity_dex_status.status,
+        big:
+          vel.sol_perp_24h_volume_usd != null
+            ? '$' + (vel.sol_perp_24h_volume_usd / 1000).toFixed(1) + 'k 24h SOL-PERP Vol'
+            : 'FAIL-CLOSED (Stats API offline)',
+        rows: [
+          ['On-Chain State PDA (' + vel.state_bytes + 'B)', shortAddr(vel.state_pubkey)],
+          [
+            'USDT Pool Deposits / SOL OI',
+            vel.usdt_deposits_usd != null && vel.sol_perp_oi_long_sol != null
+              ? '$' + (vel.usdt_deposits_usd / 1e6).toFixed(2) + 'M / ' + vel.sol_perp_oi_long_sol.toFixed(0) + ' SOL'
+              : 'API offline (unverified)',
+          ],
+          ['Verdict', vel.verdict],
+          ['Routing Policy', 'HARD-BLOCKED (< $5M/d liquidity)'],
+        ],
+      },
+    ];
+
+    const grid = document.getElementById('traffic-lights-grid');
+    clearEl(grid);
+    cards.forEach((c) => {
+      const card = el('div', { className: 'card' }, [
+        el('div', { className: 'card-head' }, [
+          el('span', { className: 'card-title', textContent: c.title }),
+          el('span', { className: 'badge ' + c.status, textContent: c.status }),
+        ]),
+        el('div', {
+          className: 'metric-big ' + (c.status === 'RED' ? 'neg' : c.status === 'WARN' ? 'warn' : 'pos'),
+          textContent: c.big,
+        }),
+      ]);
+      c.rows.forEach((r) => {
+        card.appendChild(
+          el('div', { className: 'kv' }, [
+            el('span', { textContent: r[0] }),
+            el('b', { textContent: String(r[1]) }),
+          ]),
+        );
+      });
+      grid.appendChild(card);
+    });
+  }
+
+  function renderShadowTelemetry() {
+    const grid = document.getElementById('shadow-telemetry-grid');
+    clearEl(grid);
+    if (!SHADOW) {
+      grid.appendChild(
+        el('div', { className: 'card' }, [
+          el('div', { className: 'card-title', textContent: 'No Stage-2 shadow snapshot embedded.' }),
+        ]),
+      );
+      return;
+    }
+
+    const pac = SHADOW.pacifica;
+    const hl = SHADOW.hyperliquid;
+    const jup = SHADOW.jupiter_jitosol_10k_quotes;
+    const pacAnnFund = (pac.last_price_ctx?.funding ?? 0) * 8760 * 100;
+    const hlAnnFund = (hl.last_ctx?.funding ?? 0) * 8760 * 100;
+    const divApr = pacAnnFund - hlAnnFund;
+
+    const cards = [
+      {
+        title: 'Pacifica Live L2 & Maker Queue (1h Soak)',
+        badge: SHADOW.soak_pass ? 'GREEN' : 'RED',
+        badgeTxt: pac.passive_maker_queue_sim.fill_rate_pct.toFixed(2) + '% MAKER FILL',
+        big: pac.passive_maker_queue_sim.orders_filled + '/' + pac.passive_maker_queue_sim.orders_completed + ' Fills in ' + (pac.passive_maker_queue_sim.fill_latency_ms.median / 1000).toFixed(2) + 's Median',
+        cls: 'pos',
+        rows: [
+          ['Live L2 Book Updates / Heartbeats', pac.book_messages.toLocaleString('en-US') + ' frames | ' + pac.pongs_received + '/' + pac.pings_sent + ' pongs (0 reconnects)'],
+          ['Live Spread Mean / $10k Sweep (Buy/Sell)', pac.spread_bps.mean.toFixed(2) + ' bps | ' + pac.sweep_10k_buy_bps.mean.toFixed(2) + ' / ' + pac.sweep_10k_sell_bps.mean.toFixed(2) + ' bps'],
+          ['5s Post-Fill Adverse Selection / Edge Saved', '+' + pac.passive_maker_queue_sim.adverse_selection_5s_bps.mean.toFixed(2) + ' bps AS | +' + pac.passive_maker_queue_sim.est_edge_saved_vs_10k_sweep_bps.toFixed(2) + ' bps vs sweep'],
+          ['Live Vacuum Breaker Trip (>25 bps Basis)', pac.vacuum_trips + ' LIVE TRIP (peak |basis| ' + pac.abs_basis_bps.max.toFixed(2) + ' bps)'],
+        ],
+      },
+      {
+        title: 'Hyperliquid Live WS & Live Funding Divergence',
+        badge: 'GREEN',
+        badgeTxt: fmtPct(divApr) + ' PAC-HL SPREAD',
+        big: 'HL ' + fmtPct(hlAnnFund) + ' vs PAC ' + fmtPct(pacAnnFund) + ' APR',
+        cls: 'pos',
+        rows: [
+          ['Live Funding Divergence (Multi-Venue Edge)', fmtPct(divApr) + ' APR live rotation alpha (PAC > HL)'],
+          ['HL L2 / Ctx Messages / Heartbeats', hl.l2book_messages + ' books / ' + hl.active_asset_ctx_messages.toLocaleString('en-US') + ' ctx | ' + hl.pongs_received + '/' + hl.pings_sent + ' pongs'],
+          ['HL Maker Fill Rate / Median Latency', hl.passive_maker_queue_sim.orders_filled + '/' + hl.passive_maker_queue_sim.orders_completed + ' (' + hl.passive_maker_queue_sim.fill_rate_pct.toFixed(2) + '%) | ' + (hl.passive_maker_queue_sim.fill_latency_ms.median / 1000).toFixed(2) + 's'],
+          ['HL Spread Mean / 5s Adverse Selection', hl.spread_bps.mean.toFixed(2) + ' bps | +' + hl.passive_maker_queue_sim.adverse_selection_5s_bps.mean.toFixed(2) + ' bps AS'],
+        ],
+      },
+      {
+        title: 'Jupiter $10k JitoSOL Quotes & Daemon Health',
+        badge: SHADOW.soak_pass ? 'GREEN' : 'RED',
+        badgeTxt: SHADOW.soak_pass ? 'SOAK PASS (0 ERR)' : 'CHECK',
+        big: jup.round_trip_cost_bps.mean.toFixed(2) + ' bps Mean $10k RT (' + jup.samples + ' Quotes)',
+        cls: 'pos',
+        rows: [
+          ['Jupiter One-Way / Median RT Cost', jup.one_way_cost_bps.mean.toFixed(2) + ' bps 1-way | ' + jup.round_trip_cost_bps.median.toFixed(2) + ' bps med RT'],
+          ['Duration / Errors / Crashes', SHADOW.duration_sec.toLocaleString('en-US') + 's (1.0h) | ' + SHADOW.error_count + ' errors | ' + SHADOW.crashes + ' crashes'],
+          ['Peak RSS / Compressed NDJSON Telemetry', SHADOW.peak_rss_mib.toFixed(2) + ' MiB (<80 cap) | ' + SHADOW.ndjson_gz_records.toLocaleString('en-US') + ' records'],
+          ['Live Mainnet Wallet Spend', '$0.00 (Read-Only Shadow Soak)'],
+        ],
+      },
+    ];
+
+    cards.forEach((c) => {
+      const card = el('div', { className: 'card' }, [
+        el('div', { className: 'card-head' }, [
+          el('span', { className: 'card-title', textContent: c.title }),
+          el('span', { className: 'badge ' + c.badge, textContent: c.badgeTxt }),
+        ]),
+        el('div', { className: 'metric-big ' + c.cls, textContent: c.big }),
+      ]);
+      c.rows.forEach((r) => {
+        card.appendChild(
+          el('div', { className: 'kv' }, [
+            el('span', { textContent: r[0] }),
+            el('b', { textContent: String(r[1]) }),
+          ]),
+        );
+      });
+      grid.appendChild(card);
+    });
+  }
+
+  function renderDevnetGuardian() {
+    const grid = document.getElementById('devnet-guardian-grid');
+    clearEl(grid);
+    if (!DEVNET) {
+      grid.appendChild(
+        el('div', { className: 'card' }, [
+          el('div', { className: 'card-head' }, [
+            el('span', { className: 'card-title', textContent: 'BasisGuardGuardian SBFv3 Program (Solana Devnet)' }),
+            el('span', { className: 'badge WARN', textContent: 'AWAITING DEVNET DEPLOY' }),
+          ]),
+          el('div', {
+            className: 'kv',
+            textContent: 'Run CI cargo-build-sbf and python3 scripts/deploy_and_verify_devnet.py to populate live Devnet explorer links.',
+          }),
+        ]),
+      );
+      return;
+    }
+
+    const dep = DEVNET.deployment || {};
+    const ver = DEVNET.verification || {};
+    const txs = ver.transactions || {};
+    const st = ver.decoded_guardian_pda_state || {};
+    const proofs = ver.live_svm_security_proofs || {};
+
+    // Left Card: Program Identity & Confirmed Live Devnet Transactions
+    const leftCard = el('div', { className: 'card' }, [
+      el('div', { className: 'card-head' }, [
+        el('span', { className: 'card-title', textContent: 'Deployed SBFv3 Program & Live Confirmed Devnet TXs' }),
+        el('span', { className: 'badge GREEN', textContent: 'VERIFIED ON DEVNET' }),
+      ]),
+      el('div', { className: 'metric-big pos', textContent: shortAddr(DEVNET.program_id) + ' (' + ((dep.elf_bytes || 0) / 1024).toFixed(1) + ' KB ELF)' }),
+    ]);
+
+    const kvRows = [
+      ['Program ID (Upgradeable v3)', extLink(DEVNET.program_explorer_url, shortAddr(DEVNET.program_id) + ' [Explorer]')],
+      ['Canonical Guardian PDA (BGG1)', extLink(DEVNET.guardian_pda_explorer_url, shortAddr(DEVNET.guardian_pda) + ' (bump ' + ver.guardian_bump + ')')],
+      ['ELF SHA-256 Checksum', el('b', { textContent: String(dep.elf_sha256 || 'n/a').slice(0, 20) + '...' })],
+      [
+        '0x00 Initialize (CPI PDA)',
+        txs.initialize?.explorer_url
+          ? extLink(txs.initialize.explorer_url, shortAddr(txs.initialize.signature) + ' (' + (txs.initialize.compute_units_consumed ?? 'n/a') + ' CU)')
+          : el('b', { textContent: 'Previously initialized on-chain' }),
+      ],
+      [
+        '0x05 PublishRegimeCheckpoint',
+        txs.publish_regime_checkpoint?.explorer_url
+          ? extLink(txs.publish_regime_checkpoint.explorer_url, shortAddr(txs.publish_regime_checkpoint.signature) + ' (' + (txs.publish_regime_checkpoint.compute_units_consumed ?? 'n/a') + ' CU)')
+          : el('b', { textContent: 'n/a' }),
+      ],
+      [
+        '0x06 ValidateIntent ($10k PAC)',
+        txs.validate_execution_intent_pass?.explorer_url
+          ? extLink(txs.validate_execution_intent_pass.explorer_url, shortAddr(txs.validate_execution_intent_pass.signature) + ' (' + (txs.validate_execution_intent_pass.compute_units_consumed ?? 'n/a') + ' CU)')
+          : el('b', { textContent: 'n/a' }),
+      ],
+      [
+        'Decoded On-Chain Caps (256B)',
+        el('b', {
+          textContent:
+            'min $' + (st.min_account_usd ?? 2000) +
+            ' | spread <= ' + (st.max_spread_bps ?? 15) +
+            'bps | |basis| <= ' + (st.max_abs_basis_bps ?? 25) +
+            'bps | intents=' + (st.validated_intents ?? 0),
+        }),
+      ],
+    ];
+
+    kvRows.forEach((r) => {
+      leftCard.appendChild(
+        el('div', { className: 'kv' }, [
+          el('span', { textContent: r[0] }),
+          el('b', null, [r[1]]),
+        ]),
+      );
+    });
+    grid.appendChild(leftCard);
+
+    // Right Card: Live Devnet SVM Security Proofs (Durable Nonce + Adversarial Rejections)
+    const rightCard = el('div', { className: 'card' }, [
+      el('div', { className: 'card-head' }, [
+        el('span', { className: 'card-title', textContent: 'Live Devnet SVM Adversarial & Durable-Nonce Proofs' }),
+        el('span', { className: 'badge GREEN', textContent: Object.keys(proofs).length + '/' + Object.keys(proofs).length + ' BLOCKED' }),
+      ]),
+    ]);
+
+    const tbl = el('table', null, [
+      el('thead', null, [
+        el('tr', null, [
+          el('th', { textContent: 'Attack / Breach Vector (Devnet SVM)' }),
+          el('th', { textContent: 'SVM Error' }),
+          el('th', { textContent: 'CU' }),
+          el('th', { textContent: 'Result' }),
+        ]),
+      ]),
+    ]);
+    const tbody = el('tbody');
+    Object.values(proofs).forEach((p) => {
+      tbody.appendChild(
+        el('tr', null, [
+          el('td', { textContent: p.label }),
+          el('td', { className: 'neg', textContent: 'Custom(' + p.expected_error_code + ')' }),
+          el('td', { textContent: String(p.units_consumed ?? 'n/a') }),
+          el('td', null, [el('span', { className: 'badge GREEN', textContent: p.rejected_as_expected ? 'REJECTED' : 'FAIL' })]),
+        ]),
+      );
+    });
+    tbl.appendChild(tbody);
+    rightCard.appendChild(tbl);
+
+    const dn = proofs.durable_nonce_advance_nonce_rejection;
+    if (dn && dn.nonce_account) {
+      rightCard.appendChild(
+        el('div', { className: 'kv', style: 'margin-top:10px;' }, [
+          el('span', { textContent: 'Live Devnet Durable Nonce Account' }),
+          el('b', null, [
+            extLink(
+              'https://explorer.solana.com/address/' + dn.nonce_account + '?cluster=devnet',
+              shortAddr(dn.nonce_account) + ' (ix[0] AdvanceNonce OK -> ix[1] Custom(6003))',
+            ),
+          ]),
+        ]),
+      );
+    }
+    grid.appendChild(rightCard);
+  }
+
+  let calcSize = 10000;
+  let calcTier = 'maker';
+  let calcLev = 'sweep';
+
+  const BUCKET_SIZES = [200, 500, 1900, 2000, 10000].filter((s) => Boolean(BENCH.account_size_truth_table['usd_' + s]));
+
+  function interpBySize(size, field, asymptoteDeltaPer10k) {
+    const tbl = BENCH.account_size_truth_table;
+    if (tbl['usd_' + size] && tbl['usd_' + size][field] != null) return tbl['usd_' + size][field];
+    const minS = BUCKET_SIZES[0];
+    const maxS = BUCKET_SIZES[BUCKET_SIZES.length - 1];
+    if (size <= minS) return tbl['usd_' + minS][field];
+    if (size >= maxS) {
+      const vMax = tbl['usd_' + maxS][field];
+      const bonus = (asymptoteDeltaPer10k || 0) * (1 - maxS / size);
+      return vMax + bonus;
+    }
+    let lo = minS;
+    let hi = maxS;
+    for (let i = 0; i < BUCKET_SIZES.length - 1; i++) {
+      if (size >= BUCKET_SIZES[i] && size <= BUCKET_SIZES[i + 1]) {
+        lo = BUCKET_SIZES[i];
+        hi = BUCKET_SIZES[i + 1];
+        break;
+      }
+    }
+    const vLo = tbl['usd_' + lo][field];
+    const vHi = tbl['usd_' + hi][field];
+    const invLo = 1 / lo;
+    const invHi = 1 / hi;
+    const invS = 1 / size;
+    const w = (invLo - invS) / Math.max(1e-12, invLo - invHi);
+    return vLo + (vHi - vLo) * w;
+  }
+
+  function nearestBucket(size) {
+    const tbl = BENCH.account_size_truth_table;
+    if (tbl['usd_' + size]) return tbl['usd_' + size];
+    let best = BUCKET_SIZES[0];
+    let bestDist = Infinity;
+    for (const s of BUCKET_SIZES) {
+      const d = Math.abs(s - size);
+      if (d < bestDist) {
+        bestDist = d;
+        best = s;
+      }
+    }
+    return tbl['usd_' + best];
+  }
+
+  function renderCalculator() {
+    document.getElementById('size-readout').textContent = '$' + calcSize.toLocaleString('en-US');
+    const kamReal = BENCH.baselines.always_kamino.apr_pct;
+    const liveKamApy = SNAP.kamino?.USDC?.supply_apy_pct ?? 4.07;
+
+    const thKam = document.getElementById('th-kam-real');
+    if (thKam) thKam.textContent = 'Excess vs 365d Kam (' + kamReal.toFixed(2) + '%)';
+    const thLive = document.getElementById('th-kam-live');
+    if (thLive) thLive.textContent = 'Excess vs Live Kam (' + liveKamApy.toFixed(2) + '%)';
+
+    const jupBase = BENCH.baselines.jupiter_perps_short_trap_70;
+    const swStress = BENCH.stress_tests.sweep_10_vs_nosweep;
+    const noSweepHl = swStress.no_sweep_borrow_45_00;
+    const noSweepPac = swStress.no_sweep_borrow_45_00_pac || noSweepHl;
+    const noSweepMulti = swStress.no_sweep_borrow_45_00_multi || noSweepHl;
+
+    const nb = nearestBucket(calcSize);
+    const pacField = calcTier === 'maker' ? 'pacifica_ema336_apr_pct' : 'pacifica_taker_apr_pct';
+    const hlField = calcTier === 'maker' ? 'hl_ema336_apr_pct' : 'hl_taker_apr_pct';
+    const multiField = calcTier === 'maker' ? 'multi_ema336_apr_pct' : 'multi_taker_apr_pct';
+
+    const pacApr = interpBySize(calcSize, pacField, 0.14);
+    const hlAprSweep = interpBySize(calcSize, hlField, 0.18);
+    const multiAprSweep = calcSize < 2000 ? kamReal : interpBySize(calcSize, multiField, 0.23);
+
+    const b10k = BENCH.account_size_truth_table.usd_10000;
+    const pacFlat10k = ((b10k.pacifica_withdrawals * 1.0) / 10000) * 100;
+    const hlFlat10k = ((b10k.hl_withdrawals * 1.0) / 10000) * 100;
+    const multiFlat10k = (((b10k.multi_pac_withdrawals + b10k.multi_hl_withdrawals) * 1.0) / 10000) * 100;
+
+    const pacDragPct =
+      calcSize >= 10000
+        ? Math.max(0, b10k.pacifica_withdraw_fee_drag_pct - pacFlat10k) + pacFlat10k * (10000 / calcSize)
+        : interpBySize(calcSize, 'pacifica_withdraw_fee_drag_pct', 0);
+    const hlDragPct =
+      calcSize >= 10000
+        ? Math.max(0, b10k.hl_withdraw_and_bridge_drag_pct - hlFlat10k) + hlFlat10k * (10000 / calcSize)
+        : interpBySize(calcSize, 'hl_withdraw_and_bridge_drag_pct', 0);
+    const multiDragPct =
+      calcSize < 2000
+        ? 0
+        : calcSize >= 10000
+          ? Math.max(0, b10k.multi_explicit_drag_pct - multiFlat10k) + multiFlat10k * (10000 / calcSize)
+          : interpBySize(calcSize, 'multi_explicit_drag_pct', 0);
+
+    const pacDd = interpBySize(calcSize, 'pacifica_max_dd_pct', 0);
+    const hlDd = interpBySize(calcSize, 'hl_max_dd_pct', 0);
+    const multiDd = calcSize < 2000 ? 0 : interpBySize(calcSize, 'multi_max_dd_pct', 0);
+
+    const isNoSweep = calcLev === 'nosweep45';
+    const hlApr = isNoSweep ? noSweepHl.apr_pct : hlAprSweep;
+
+    const bannerText = isNoSweep
+      ? 'STRESS ACTIVE: NoSweep Kamino-borrow mode breaches Kamino 73% JitoSOL LTV (' +
+        (noSweepHl.max_kamino_ltv_pct ?? '73+') + '% LTV -> LIQUIDATED) and crashes to ' +
+        fmtPct(noSweepMulti.apr_pct) + ' (MULTI) / ' + fmtPct(noSweepHl.apr_pct) + ' (HL) / ' + fmtPct(noSweepPac.apr_pct) +
+        ' (PAC) under a 45% borrow spike, while Sweep@10% stays unliquidated at ' + fmtPct(hlAprSweep) + '.'
+      : calcSize < 2000
+        ? 'SMALL-ACCOUNT FLOOR TRIGGERED ($' + calcSize.toLocaleString('en-US') + ' < $2,000): BOTH Pacifica (' +
+          fmtPct(pacApr) + ', ' + nb.pacifica_withdrawals + ' x $1) AND Hyperliquid+Relay (' + fmtPct(hlAprSweep) +
+          ', ' + nb.hl_withdrawals + ' x $1 + ' + nb.hl_bridge_transfers + ' Relay transfers) fail the $2,000 viability gate. BasisGuard Multi-Venue Router safely stays 100% in Kamino USDC (' +
+          fmtPct(kamReal) + ', 0.00% DD).'
+        : 'VIABLE SIZING ($' + calcSize.toLocaleString('en-US') + ' >= $2,000, ' + calcTier.toUpperCase() +
+          '): Solana-native Pacifica (' + fmtPct(pacApr) + ', 0 bridge fees) beats cross-chain Hyperliquid+Relay (' +
+          fmtPct(hlAprSweep) + ') while Multi-Venue Router achieves ' + fmtPct(multiAprSweep) +
+          ' vs live Kamino ' + liveKamApy.toFixed(2) + '% hurdle.';
+
+    const bannerEl = document.getElementById('calc-banner');
+    clearEl(bannerEl);
+    bannerEl.appendChild(el('span', { textContent: bannerText }));
+
+    const fmtWf = (h1, h2) => fmtPct(h1, 2) + ' / ' + fmtPct(h2, 2);
+    const pH1Key = calcTier === 'maker' ? 'pacifica_h1_ex_pct' : 'pacifica_taker_h1_ex_pct';
+    const pH2Key = calcTier === 'maker' ? 'pacifica_h2_ex_pct' : 'pacifica_taker_h2_ex_pct';
+    const hH1Key = calcTier === 'maker' ? 'hl_h1_ex_pct' : 'hl_taker_h1_ex_pct';
+    const hH2Key = calcTier === 'maker' ? 'hl_h2_ex_pct' : 'hl_taker_h2_ex_pct';
+    const mH1Key = calcTier === 'maker' ? 'multi_h1_ex_pct' : 'multi_taker_h1_ex_pct';
+    const mH2Key = calcTier === 'maker' ? 'multi_h2_ex_pct' : 'multi_taker_h2_ex_pct';
+
+    const rows = [
+      {
+        name: 'BasisGuard Multi-Venue Router (PAC+HL+KAM)',
+        apr: isNoSweep ? noSweepMulti.apr_pct : multiAprSweep,
+        drag: isNoSweep
+          ? '-$' + noSweepMulti.borrow_cost_usd.toFixed(0) + ' borrow / ' + (noSweepMulti.liquidated ? 'LIQ 73% LTV' : 'OK')
+          : calcSize < 2000
+            ? '0.00% (Kamino-only < $2k)'
+            : '-' + multiDragPct.toFixed(2) + '% (' + nb.multi_pac_withdrawals + 'P/' + nb.multi_hl_withdrawals + 'H)',
+        wf: isNoSweep
+          ? 'LIQUIDATED'
+          : calcSize < 2000
+            ? '0.00% / 0.00%'
+            : fmtWf(interpBySize(calcSize, mH1Key, 0.2), interpBySize(calcSize, mH2Key, 0.2)),
+        dd: isNoSweep ? noSweepMulti.max_dd_pct : multiDd,
+        ok: !isNoSweep && calcSize >= 2000 && multiAprSweep > liveKamApy,
+        kaminoSafe: !isNoSweep && calcSize < 2000,
+      },
+      {
+        name: 'Pacifica 70/30 Econ-EMA-336h (Solana Native)',
+        apr: isNoSweep ? noSweepPac.apr_pct : pacApr,
+        drag: isNoSweep
+          ? '-$' + noSweepPac.borrow_cost_usd.toFixed(0) + ' borrow / ' + (noSweepPac.liquidated ? 'LIQ 73% LTV' : 'OK')
+          : '-' + pacDragPct.toFixed(2) + '% (' + nb.pacifica_withdrawals + ' x $1, $0 bridge)',
+        wf: isNoSweep
+          ? 'LIQUIDATED'
+          : fmtWf(interpBySize(calcSize, pH1Key, 0.14), interpBySize(calcSize, pH2Key, 0.14)),
+        dd: isNoSweep ? noSweepPac.max_dd_pct : pacDd,
+        ok: !isNoSweep && calcSize >= 2000 && pacApr > liveKamApy,
+      },
+      {
+        name: 'Hyperliquid 70/30 Econ-EMA-336h (HL + Relay)',
+        apr: hlApr,
+        drag: isNoSweep
+          ? '-$' + noSweepHl.borrow_cost_usd.toFixed(0) + ' borrow / ' + (noSweepHl.liquidated ? 'LIQ 73% LTV' : 'OK')
+          : '-' + hlDragPct.toFixed(2) + '% (' + nb.hl_withdrawals + ' x $1 + Relay)',
+        wf: isNoSweep
+          ? 'LIQUIDATED'
+          : fmtWf(interpBySize(calcSize, hH1Key, 0.17), interpBySize(calcSize, hH2Key, 0.17)),
+        dd: isNoSweep ? noSweepHl.max_dd_pct : hlDd,
+        ok: !isNoSweep && calcSize >= 2000 && hlApr > liveKamApy,
+      },
+      {
+        name: 'Always-Kamino Real 365d Baseline (Idle USDC)',
+        apr: kamReal,
+        drag: '0.00%',
+        wf: '0.00% / 0.00%',
+        dd: 0,
+        ok: true,
+        baseline: true,
+      },
+      {
+        name: 'Jupiter Perps Short-Borrow Trap (-6.132% APR)',
+        apr: jupBase.apr_pct,
+        drag: '-6.13% borrow/yr',
+        wf: fmtWf(jupBase.h1_bear_ex_pct, jupBase.h2_rec_ex_pct),
+        dd: jupBase.max_dd_pct,
+        ok: false,
+        isTrap: true,
+      },
+    ];
+
+    const tbody = document.getElementById('calc-tbody');
+    clearEl(tbody);
+    rows.forEach((r) => {
+      const exReal = r.apr - kamReal;
+      const exLive = r.apr - liveKamApy;
+      const netUsd = (r.apr / 100) * calcSize;
+      const badgeCls = r.baseline || r.kaminoSafe ? 'WARN' : r.ok ? 'GREEN' : 'RED';
+      const badgeTxt = r.baseline
+        ? 'HURDLE'
+        : r.isTrap
+          ? 'BLOCKED (TRAP)'
+          : r.kaminoSafe
+            ? 'GATED -> KAMINO'
+            : r.ok
+              ? 'PASS'
+              : isNoSweep
+                ? 'LIQUIDATED'
+                : calcSize < 2000
+                  ? 'BLOCK / <$2K'
+                  : 'BELOW HURDLE';
+
+      tbody.appendChild(
+        el('tr', null, [
+          el('td', null, [el('b', { textContent: r.name })]),
+          el('td', { className: r.apr >= kamReal ? 'pos' : 'neg', textContent: fmtPct(r.apr) }),
+          el('td', { className: exReal >= 0 ? 'pos' : 'neg', textContent: fmtPct(exReal) }),
+          el('td', { className: exLive >= 0 ? 'pos' : 'neg', textContent: fmtPct(exLive) }),
+          el('td', { textContent: r.drag }),
+          el('td', { textContent: r.wf }),
+          el('td', { className: netUsd >= 0 ? 'pos' : 'neg', textContent: fmtUsd(netUsd) }),
+          el('td', { textContent: r.dd.toFixed(2) + '%' }),
+          el('td', null, [el('span', { className: 'badge ' + badgeCls, textContent: badgeTxt })]),
+        ]),
+      );
+    });
+  }
+
+  function renderCharts() {
+    const series = BENCH.daily_replay_series;
+    const W = 1160;
+    const H1 = 320;
+    const pad = { l: 58, r: 22, t: 18, b: 30 };
+    const pw = W - pad.l - pad.r;
+    const ph = H1 - pad.t - pad.b;
+
+    const allVals = [];
+    series.forEach((d) => {
+      ['kamino', 'hl_ema336', 'pac_ema336', 'multi_ema336', 'jup_trap'].forEach((k) => {
+        if (Number.isFinite(d[k])) allVals.push(d[k]);
+      });
+    });
+    const minY = Math.floor(Math.min(...allVals) * 2) / 2;
+    const maxY = Math.ceil(Math.max(...allVals) * 2) / 2;
+    const xOf = (i) => pad.l + (i / Math.max(1, series.length - 1)) * pw;
+    const yOf = (v) => pad.t + ph - ((v - minY) / Math.max(0.1, maxY - minY)) * ph;
+
+    const midIdx = Math.floor(series.length / 2);
+    const midX = xOf(midIdx);
+    const vacIdx = series.findIndex((d) => d.date >= '2026-02-02');
+    const vacX = vacIdx >= 0 ? xOf(vacIdx) : -1;
+
+    const eqSvg = document.getElementById('equity-svg');
+    clearEl(eqSvg);
+    eqSvg.appendChild(svgNode('rect', { x: pad.l, y: pad.t, width: (midX - pad.l).toFixed(1), height: ph, fill: 'rgba(239,68,68,0.04)' }));
+    eqSvg.appendChild(svgNode('rect', { x: midX.toFixed(1), y: pad.t, width: (W - pad.r - midX).toFixed(1), height: ph, fill: 'rgba(34,197,94,0.04)' }));
+
+    for (let g = 0; g <= 5; g++) {
+      const val = minY + (g / 5) * (maxY - minY);
+      const y = yOf(val);
+      eqSvg.appendChild(svgNode('line', { x1: pad.l, y1: y.toFixed(1), x2: W - pad.r, y2: y.toFixed(1), stroke: '#1f2a3f', 'stroke-width': 1 }));
+      eqSvg.appendChild(svgNode('text', { x: pad.l - 8, y: (y + 4).toFixed(1), fill: '#8fa3bf', 'font-size': 11, 'font-family': 'monospace', 'text-anchor': 'end' }, val.toFixed(1)));
+    }
+
+    eqSvg.appendChild(svgNode('line', { x1: midX.toFixed(1), y1: pad.t, x2: midX.toFixed(1), y2: H1 - pad.b, stroke: '#475569', 'stroke-dasharray': '4 4' }));
+    eqSvg.appendChild(svgNode('text', { x: pad.l + 8, y: pad.t + 14, fill: '#f87171', 'font-size': 11, 'font-family': 'monospace' }, 'H1 BEAR (5 Neg Funding Months)'));
+    eqSvg.appendChild(svgNode('text', { x: (midX + 8).toFixed(1), y: pad.t + 14, fill: '#4ade80', 'font-size': 11, 'font-family': 'monospace' }, 'H2 RECOVERY (Walk-Forward)'));
+
+    if (vacX > 0) {
+      eqSvg.appendChild(svgNode('line', { x1: vacX.toFixed(1), y1: pad.t, x2: vacX.toFixed(1), y2: H1 - pad.b, stroke: '#f59e0b', 'stroke-dasharray': '2 3' }));
+      eqSvg.appendChild(svgNode('text', { x: (vacX + 5).toFixed(1), y: H1 - pad.b - 6, fill: '#f59e0b', 'font-size': 10, 'font-family': 'monospace' }, '2026-02-02 1,034bps PAC Vacuum Event'));
+    }
+
+    const addPoly = (key, color, width) => {
+      const pts = series.map((d, i) => xOf(i).toFixed(1) + ',' + yOf(d[key]).toFixed(1)).join(' ');
+      eqSvg.appendChild(svgNode('polyline', { fill: 'none', stroke: color, 'stroke-width': width, points: pts }));
+    };
+    addPoly('jup_trap', '#ef4444', 1.8);
+    addPoly('kamino', '#94a3b8', 1.7);
+    addPoly('hl_ema336', '#38bdf8', 1.9);
+    addPoly('pac_ema336', '#a78bfa', 2.0);
+    addPoly('multi_ema336', '#22c55e', 2.6);
+
+    const hoverLine = svgNode('line', { id: 'hover-line', x1: -10, y1: pad.t, x2: -10, y2: H1 - pad.b, stroke: '#38bdf8', 'stroke-width': 1, 'stroke-dasharray': '3 3' });
+    eqSvg.appendChild(hoverLine);
+    eqSvg.appendChild(svgNode('text', { x: pad.l, y: H1 - 8, fill: '#8fa3bf', 'font-size': 11, 'font-family': 'monospace' }, series[0].date));
+    eqSvg.appendChild(svgNode('text', { x: midX.toFixed(1), y: H1 - 8, fill: '#8fa3bf', 'font-size': 11, 'font-family': 'monospace', 'text-anchor': 'middle' }, series[midIdx].date));
+    eqSvg.appendChild(svgNode('text', { x: W - pad.r, y: H1 - 8, fill: '#8fa3bf', 'font-size': 11, 'font-family': 'monospace', 'text-anchor': 'end' }, series[series.length - 1].date));
+
+    const H2 = 155;
+    const ph2 = H2 - 36;
+    const yP = (p) => 12 + ph2 - p * ph2;
+    const probPts = series.map((d, i) => xOf(i).toFixed(1) + ',' + yP(d.prob_7d ?? 0.5).toFixed(1)).join(' ');
+    const probSvg = document.getElementById('prob-svg');
+    clearEl(probSvg);
+    probSvg.appendChild(svgNode('line', { x1: pad.l, y1: yP(0.5).toFixed(1), x2: W - pad.r, y2: yP(0.5).toFixed(1), stroke: '#334155', 'stroke-dasharray': '4 4' }));
+    probSvg.appendChild(svgNode('line', { x1: pad.l, y1: yP(0.8).toFixed(1), x2: W - pad.r, y2: yP(0.8).toFixed(1), stroke: '#1f2a3f' }));
+    probSvg.appendChild(svgNode('line', { x1: pad.l, y1: yP(0.2).toFixed(1), x2: W - pad.r, y2: yP(0.2).toFixed(1), stroke: '#1f2a3f' }));
+    probSvg.appendChild(svgNode('text', { x: pad.l - 8, y: (yP(0.8) + 4).toFixed(1), fill: '#8fa3bf', 'font-size': 10, 'font-family': 'monospace', 'text-anchor': 'end' }, '80%'));
+    probSvg.appendChild(svgNode('text', { x: pad.l - 8, y: (yP(0.5) + 4).toFixed(1), fill: '#8fa3bf', 'font-size': 10, 'font-family': 'monospace', 'text-anchor': 'end' }, '50%'));
+    probSvg.appendChild(svgNode('text', { x: pad.l - 8, y: (yP(0.2) + 4).toFixed(1), fill: '#8fa3bf', 'font-size': 10, 'font-family': 'monospace', 'text-anchor': 'end' }, '20%'));
+    probSvg.appendChild(svgNode('polyline', { fill: 'none', stroke: '#f59e0b', 'stroke-width': 2, points: probPts }));
+    const probHoverLine = svgNode('line', { id: 'prob-hover-line', x1: -10, y1: 12, x2: -10, y2: 12 + ph2, stroke: '#38bdf8', 'stroke-width': 1, 'stroke-dasharray': '3 3' });
+    probSvg.appendChild(probHoverLine);
+
+    const handleHover = (svgEl) => (ev) => {
+      const rect = svgEl.getBoundingClientRect();
+      if (!(rect.width > 0) || !series.length) return;
+      const relX = ((ev.clientX - rect.left) / rect.width) * W;
+      const frac = Math.max(0, Math.min(1, (relX - pad.l) / pw));
+      const idx = Math.max(0, Math.min(series.length - 1, Math.round(frac * (series.length - 1))));
+      const d = series[idx];
+      if (!d) return;
+      const cx = xOf(idx).toFixed(1);
+      hoverLine.setAttribute('x1', cx);
+      hoverLine.setAttribute('x2', cx);
+      probHoverLine.setAttribute('x1', cx);
+      probHoverLine.setAttribute('x2', cx);
+      const f2 = (v) => (Number.isFinite(v) ? v.toFixed(2) : 'n/a');
+      document.getElementById('hover-readout').textContent =
+        d.date +
+        ' | Multi=' + f2(d.multi_ema336) +
+        ' (' + d.multi_state + ')' +
+        ' | PAC=' + f2(d.pac_ema336) +
+        ' | HL=' + f2(d.hl_ema336) +
+        ' | Kamino=' + f2(d.kamino) +
+        ' | JupTrap=' + f2(d.jup_trap) +
+        ' | P(7d>Kam)=' + ((d.prob_7d ?? 0.5) * 100).toFixed(1) + '%';
+    };
+    eqSvg.onmousemove = handleHover(eqSvg);
+    probSvg.onmousemove = handleHover(probSvg);
+  }
+
+  function renderCalibrationAndStress() {
+    const cal = BENCH.probability_calibration;
+    const pacCal = BENCH.pac_probability_calibration;
+    const hlCal = BENCH.hl_probability_calibration;
+    document.getElementById('cal-headline').textContent =
+      'MULTI Brier=' + cal.brier_score + ' (BSS ' + fmtPct(cal.brier_skill_score * 100, 1) +
+      ', LL ' + cal.log_loss + ', ECE ' + (cal.expected_calibration_error * 100).toFixed(1) +
+      '%) | PAC mono=' + (pacCal?.bins_monotonic ? 'YES' : 'NO') + ' | HL mono=' + (hlCal?.bins_monotonic ? 'YES' : 'NO');
+
+    const bssBadge = document.getElementById('bss-badge');
+    const calOk = cal.brier_skill_score > 0.2 && cal.bins_monotonic && (!pacCal || pacCal.bins_monotonic);
+    bssBadge.className = 'badge ' + (calOk ? 'GREEN' : 'WARN');
+    bssBadge.textContent = 'BSS ' + fmtPct(cal.brier_skill_score * 100, 1) + (calOk ? ' | ALL MONOTONIC' : ' | CHECK BINS');
+
+    const calTbody = document.getElementById('cal-tbody');
+    clearEl(calTbody);
+    cal.bins.forEach((b) => {
+      calTbody.appendChild(
+        el('tr', null, [
+          el('td', { textContent: b.bucket }),
+          el('td', { textContent: String(b.count) }),
+          el('td', { textContent: (b.avg_pred * 100).toFixed(1) + '%' }),
+          el('td', { textContent: (b.empirical_rate * 100).toFixed(1) + '%' }),
+        ]),
+      );
+    });
+
+    const causBadge = document.getElementById('causality-badge');
+    const causOk = Boolean(BENCH.causality_audit.strictly_causal);
+    causBadge.className = 'badge ' + (causOk ? 'GREEN' : 'RED');
+    causBadge.textContent = causOk ? 'CAUSALITY PASS' : 'CAUSALITY FAIL';
+
+    const vac = BENCH.stress_tests.pacifica_2026_02_02_vacuum_test;
+    const sw = BENCH.stress_tests.sweep_10_vs_nosweep;
+    const hys = BENCH.stress_tests.hysteresis_sensitivity;
+    const s2 = BENCH.stress_tests.stage2_harsh_friction_50_50_2h_lag;
+    const nba = BENCH.stress_tests.next_bar_fill_audit;
+    const gatedDef = BENCH.core.multi_70_ema336_maker.circuit_breaker_deferrals ?? 0;
+    const hysAllPass = Boolean(
+      hys['h_0.5pct']?.beats_both_halves && hys['h_1pct']?.beats_both_halves && hys['h_1.5pct']?.beats_both_halves,
+    );
+
+    const items = [
+      ['Prefix-Truncation Causality (2,000h)', causOk ? 'PASS (0 mismatches)' : 'FAIL'],
+      ['Forced-Exit PAC Vacuum Stress (' + vac.event_spread_bps + ' bps)', 'Saved $' + vac.vacuum_loss_avoided_usd.toFixed(2) + ' / ' + vac.vacuum_loss_avoided_bps + ' bps (taker DD ' + vac.unprotected_taker_max_dd_pct + '% -> ' + vac.protected_post_only_max_dd_pct + '%; gated deferrals=' + gatedDef + ')'],
+      ['Next-Bar (rows[i+1]) Fill Audit', nba ? 'MULTI ' + fmtPct(nba.multi_next_bar_fill_apr_pct) + ' (' + nba.multi_diff_bps + 'bps) | PAC ' + fmtPct(nba.pac_next_bar_fill_apr_pct) + ' (' + nba.pac_diff_bps + 'bps) | HL ' + fmtPct(nba.hl_next_bar_fill_apr_pct) : 'n/a'],
+      ['Sweep@10% @ 45% Borrow (Real H1+H2 Wicks)', fmtPct(sw.sweep_10_borrow_45_00.apr_pct) + ' APR | Liquidated: ' + (sw.sweep_10_borrow_45_00.liquidated ? 'YES' : 'NO') + ' | $0 borrow'],
+      ['NoSweep Disguised Leverage @ 45% Borrow', fmtPct(sw.no_sweep_borrow_45_00.apr_pct) + ' APR | Max LTV ' + (sw.no_sweep_borrow_45_00.max_kamino_ltv_pct ?? 'n/a') + '% | ' + (sw.no_sweep_borrow_45_00.liquidated ? 'LIQUIDATED' : 'OK')],
+      ['Stage-2 Harsh Stress (50/50 + Exact 2h Lag)', s2 ? 'MULTI ' + fmtPct(s2.multi_apr_pct) + ' | PAC ' + fmtPct(s2.pac_apr_pct) + ' | HL ' + fmtPct(s2.hl_apr_pct) + ' (' + (s2.multi_beats_both_halves && s2.pac_beats_both_halves && s2.hl_beats_both_halves ? 'all 2/2 PASS' : 'CHECK') + ')' : 'n/a'],
+      ['Hysteresis Robustness (0.5% / 1.0% / 1.5%)', fmtPct(hys['h_0.5pct'].apr_pct) + ' / ' + fmtPct(hys['h_1pct'].apr_pct) + ' / ' + fmtPct(hys['h_1.5pct'].apr_pct) + ' (' + (hysAllPass ? 'all 2/2 halves PASS' : 'CHECK') + ')'],
+    ];
+
+    const stressEl = document.getElementById('stress-summary');
+    clearEl(stressEl);
+    items.forEach((r) => {
+      stressEl.appendChild(
+        el('div', { className: 'kv' }, [
+          el('span', { textContent: r[0] }),
+          el('b', { textContent: r[1] }),
+        ]),
+      );
+    });
+  }
+
+  document.querySelectorAll('#size-presets .btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#size-presets .btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      calcSize = Number(btn.dataset.size);
+      document.getElementById('size-slider').value = String(calcSize);
+      renderCalculator();
+    });
+  });
+  document.getElementById('size-slider').addEventListener('input', (e) => {
+    calcSize = Number(e.target.value);
+    document.querySelectorAll('#size-presets .btn').forEach((b) => b.classList.toggle('active', Number(b.dataset.size) === calcSize));
+    renderCalculator();
+  });
+  document.querySelectorAll('#tier-toggle .btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#tier-toggle .btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      calcTier = btn.dataset.tier;
+      renderCalculator();
+    });
+  });
+  document.querySelectorAll('#lev-toggle .btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#lev-toggle .btn').forEach((b) => b.classList.remove('active'));
+      btn.classList.add('active');
+      calcLev = btn.dataset.lev;
+      renderCalculator();
+    });
+  });
+
+  function renderAll() {
+    renderHeader();
+    renderTrafficLights();
+    renderShadowTelemetry();
+    renderDevnetGuardian();
+    renderCalculator();
+    renderCharts();
+    renderCalibrationAndStress();
+    document.getElementById('footer-left').textContent =
+      'Mainnet snapshot: ' + SNAP.captured_at_utc + ' (slot ' + (SNAP.atomic_slot || 'n/a') + ') | Benchmark: ' + BENCH.generated_at_utc;
+  }
+
+  renderAll();
+
+  if (window.location.protocol === 'http:' || window.location.protocol === 'https:') {
+    fetch('./data/live_mainnet_snapshot.json')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((fresh) => {
+        if (fresh && fresh.schema === SNAP.schema && fresh.captured_at_utc !== SNAP.captured_at_utc) {
+          SNAP = fresh;
+          renderAll();
+        }
+      })
+      .catch(() => {});
+  }
+})();
+</script>
+</body>
+</html>

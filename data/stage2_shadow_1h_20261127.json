@@ -1,0 +1,264 @@
+{
+  "schema": "sol-trading-lab/stage2-carry-shadow/v1",
+  "started_at_utc": "2026-11-27T15:09:56.520Z",
+  "ended_at_utc": "2026-11-27T16:09:56.537Z",
+  "duration_sec": 3600,
+  "wallet_spend_usd": 0,
+  "peak_rss_mib": 73.83,
+  "rss_under_80_mib": true,
+  "crashes": 0,
+  "error_count": 0,
+  "errors": [],
+  "ndjson_gz_records": 4363,
+  "ndjson_gz_bytes": 134850,
+  "circuit_breaker_thresholds": {
+    "max_spread_bps": 15,
+    "max_abs_basis_bps": 25
+  },
+  "hyperliquid": {
+    "ws_url": "wss://api.hyperliquid.xyz/ws",
+    "connects": 1,
+    "reconnects": 0,
+    "watchdog_resets": 0,
+    "pings_sent": 143,
+    "pongs_received": 143,
+    "l2book_messages": 293,
+    "active_asset_ctx_messages": 3491,
+    "last_bbo": {
+      "bid": 72.182,
+      "ask": 72.183,
+      "mid": 72.1825
+    },
+    "last_ctx": {
+      "funding": -0.0000050067,
+      "premium": -0.0005995959,
+      "oraclePx": 72.2153,
+      "markPx": 72.172,
+      "midPx": 72.1715,
+      "openInterest": 4115020.079999998
+    },
+    "spread_bps": {
+      "count": 293,
+      "mean": 0.382,
+      "median": 0.1396,
+      "p95": 1.5418,
+      "min": 0.1384,
+      "max": 5.2241
+    },
+    "abs_basis_bps": {
+      "count": 292,
+      "mean": 5.4323,
+      "median": 5.4257,
+      "p95": 10.288,
+      "min": 0,
+      "max": 15.1011
+    },
+    "sweep_10k_buy_bps": {
+      "count": 293,
+      "mean": 0.7458,
+      "median": 0.2097,
+      "p95": 3.0304,
+      "min": 0.0692,
+      "max": 6.0541
+    },
+    "sweep_10k_sell_bps": {
+      "count": 293,
+      "mean": 0.4834,
+      "median": 0.1397,
+      "p95": 1.9348,
+      "min": 0.0692,
+      "max": 3.9188
+    },
+    "sweep_50k_buy_bps": {
+      "count": 292,
+      "mean": 1.3349,
+      "median": 0.9089,
+      "p95": 3.8366,
+      "min": 0.0692,
+      "max": 7.1487
+    },
+    "sweep_50k_sell_bps": {
+      "count": 293,
+      "mean": 0.8986,
+      "median": 0.6729,
+      "p95": 2.7447,
+      "min": 0.0692,
+      "max": 4.0545
+    },
+    "vacuum_trips": 0,
+    "passive_maker_queue_sim": {
+      "orders_completed": 117,
+      "orders_filled": 81,
+      "orders_expired_unfilled": 36,
+      "active_order_pending": false,
+      "fill_rate_pct": 69.23,
+      "fill_reasons": {
+        "price_crossed_through": 79,
+        "level_cleared": 2,
+        "bbo_queue_depleted": 0
+      },
+      "fill_latency_ms": {
+        "count": 81,
+        "mean": 15754.9,
+        "median": 12434,
+        "p95": 24920,
+        "min": 6199,
+        "max": 25063
+      },
+      "capture_vs_place_mid_bps": {
+        "count": 81,
+        "mean": -1.4797,
+        "median": 0.0694,
+        "p95": 0.7677,
+        "min": -16.2697,
+        "max": 0.7722
+      },
+      "adverse_selection_5s_bps": {
+        "count": 80,
+        "mean": 7.3167,
+        "median": 6.9163,
+        "p95": 24.4303,
+        "min": -25.5842,
+        "max": 36.2683
+      },
+      "est_edge_saved_vs_10k_sweep_bps": -0.8651
+    }
+  },
+  "pacifica": {
+    "ws_url": "wss://ws.pacifica.fi/ws",
+    "connects": 1,
+    "reconnects": 0,
+    "scheduled_23h_reconnects": 0,
+    "watchdog_resets": 0,
+    "pings_sent": 143,
+    "pongs_received": 143,
+    "book_messages": 13741,
+    "prices_messages": 1200,
+    "last_bbo": {
+      "bid": 72.18,
+      "ask": 72.19,
+      "mid": 72.185
+    },
+    "last_price_ctx": {
+      "funding": 0.0000125,
+      "nextFunding": 0.0000125,
+      "oracle": 72.220145,
+      "mark": 72.2,
+      "mid": 72.185,
+      "openInterest": 174373.62
+    },
+    "spread_bps": {
+      "count": 13741,
+      "mean": 1.6553,
+      "median": 1.3963,
+      "p95": 2.7993,
+      "min": 1.3834,
+      "max": 4.2241
+    },
+    "abs_basis_bps": {
+      "count": 13740,
+      "mean": 5.2472,
+      "median": 4.5967,
+      "p95": 12.6327,
+      "min": 0.0007,
+      "max": 25.8975
+    },
+    "sweep_10k_buy_bps": {
+      "count": 13741,
+      "mean": 0.9738,
+      "median": 0.6995,
+      "p95": 2.0186,
+      "min": 0.6919,
+      "max": 10.0539
+    },
+    "sweep_10k_sell_bps": {
+      "count": 13741,
+      "mean": 1.1501,
+      "median": 0.9513,
+      "p95": 2.0149,
+      "min": 0.6918,
+      "max": 8.9136
+    },
+    "sweep_50k_buy_bps": {
+      "count": 13741,
+      "mean": 2.0059,
+      "median": 1.9076,
+      "p95": 3.1626,
+      "min": 0.6922,
+      "max": 11.1712
+    },
+    "sweep_50k_sell_bps": {
+      "count": 13741,
+      "mean": 2.3397,
+      "median": 2.3067,
+      "p95": 3.524,
+      "min": 0.6928,
+      "max": 11.7177
+    },
+    "vacuum_trips": 1,
+    "passive_maker_queue_sim": {
+      "orders_completed": 624,
+      "orders_filled": 599,
+      "orders_expired_unfilled": 25,
+      "active_order_pending": true,
+      "fill_rate_pct": 95.99,
+      "fill_reasons": {
+        "price_crossed_through": 401,
+        "level_cleared": 198,
+        "bbo_queue_depleted": 0
+      },
+      "fill_latency_ms": {
+        "count": 599,
+        "mean": 3645.6,
+        "median": 2000,
+        "p95": 12449,
+        "min": 160,
+        "max": 15261
+      },
+      "capture_vs_place_mid_bps": {
+        "count": 599,
+        "mean": -0.8404,
+        "median": 0.6943,
+        "p95": 1.3976,
+        "min": -27.6184,
+        "max": 2.0978
+      },
+      "adverse_selection_5s_bps": {
+        "count": 599,
+        "mean": 1.2703,
+        "median": 1.3966,
+        "p95": 9.1062,
+        "min": -16.8563,
+        "max": 20.2939
+      },
+      "est_edge_saved_vs_10k_sweep_bps": 0.2216
+    }
+  },
+  "jupiter_jitosol_10k_quotes": {
+    "samples": 180,
+    "round_trip_cost_bps": {
+      "count": 180,
+      "mean": 2.2556,
+      "median": 2.1407,
+      "p95": 4.0877,
+      "min": -0.3896,
+      "max": 6.6399
+    },
+    "one_way_cost_bps": {
+      "count": 180,
+      "mean": 1.1278,
+      "median": 1.0704,
+      "p95": 2.0438,
+      "min": -0.1948,
+      "max": 3.32
+    },
+    "latest": {
+      "ts": 1795795777610,
+      "notional_usd": 10000,
+      "round_trip_cost_bps": 2.1867,
+      "one_way_cost_bps": 1.0933,
+      "implied_jitosol_usdc": 94.7566
+    }
+  },
+  "soak_pass": true
+}

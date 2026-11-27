@@ -1,0 +1,56 @@
+name: CI — BasisGuard Rust SBF Program & Verification Suite
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  node-verification:
+    name: Node 22 Oracle, Carry Engine, Shadow & Dashboard Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Run zero-dependency Node verification suite
+        run: npm test
+      - name: Verify dashboard rebuild determinism & zero .innerHTML
+        run: node scripts/build_dashboard.mjs
+
+  rust-sbf-program:
+    name: Rust SBF Program (BasisGuardGuardian)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: programs/basisguard-guardian
+      - name: Run native Rust security unit tests
+        run: cargo test --manifest-path programs/basisguard-guardian/Cargo.toml
+      - name: Install Anza / Agave SBF toolchain
+        run: |
+          sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+      - name: Build Solana SBF binary (basisguard_guardian.so)
+        run: |
+          rm -f programs/basisguard-guardian/Cargo.lock
+          mkdir -p artifacts/deploy
+          cargo-build-sbf --manifest-path programs/basisguard-guardian/Cargo.toml --sbf-out-dir artifacts/deploy
+          ls -lh artifacts/deploy/basisguard_guardian.so
+          sha256sum artifacts/deploy/basisguard_guardian.so | tee artifacts/deploy/basisguard_guardian.so.sha256
+      - name: Upload compiled SBF binary & SHA-256 checksum artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: basisguard-guardian-sbf
+          path: |
+            artifacts/deploy/basisguard_guardian.so
+            artifacts/deploy/basisguard_guardian.so.sha256
+          retention-days: 90

@@ -1,0 +1,22 @@
+[package]
+name = "basisguard-guardian"
+version = "0.1.0"
+edition = "2021"
+description = "Hardened zero-heap Solana SBF on-chain policy guardian, durable-nonce blocker, timelocked governance & regime checkpoint program for BasisGuard JitoSOL carry."
+license = "MIT"
+authors = ["Jeffrey Graham"]
+
+[features]
+no-entrypoint = []
+
+[dependencies]
+solana-program = "2.3.0"
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[profile.release]
+opt-level = "z"
+lto = "thin"
+codegen-units = 1
+overflow-checks = true

@@ -1,0 +1,18 @@
+{
+  "name": "basisguard-solana",
+  "version": "1.0.0",
+  "private": false,
+  "type": "module",
+  "license": "MIT",
+  "description": "BasisGuard — Atomic Solana Mainnet solvency oracle, regime-gated zero-LVR JitoSOL carry engine, Stage-2 dual-WebSocket shadow verifier, and hardened on-chain Solana SBFv3 Policy Guardian.",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "oracle": "NODE_OPTIONS='--max-old-space-size=1024' node src/basisguard_onchain_oracle.mjs",
+    "eval:carry": "NODE_OPTIONS='--max-old-space-size=1024' node src/eval_carry.mjs",
+    "record:shadow": "NODE_OPTIONS='--max-old-space-size=1024' node src/stage2_carry_shadow.mjs --duration-sec 120",
+    "build:dashboard": "NODE_OPTIONS='--max-old-space-size=1024' node scripts/build_dashboard.mjs",
+    "test": "NODE_OPTIONS='--max-old-space-size=1024' node --test tests/basisguard.test.mjs"
+  }
+}
