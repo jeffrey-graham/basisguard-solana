@@ -434,6 +434,7 @@ export function renderBasisGuardHtml(payload) {
   const SYSVAR_IX_ID = 'Sysvar1nstructions1111111111111111111111111';
   const SYSVAR_RBH_ID = 'SysvarRecentB1ockHashes11111111111111111111';
   const SYSTEM_PROGRAM_ID = '11111111111111111111111111111111';
+  const SPL_TOKEN_PROGRAM_ID = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
   const USDC_MINT_ID = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
   const PACIFICA_COLD_SQUADS_OWNER_ID = '5kwCMKjE3Krvs7cHfcQ9kBkGyPQphd3oJ4KnsXcpMoVc';
 
@@ -766,7 +767,7 @@ export function renderBasisGuardHtml(payload) {
         rows: [
           ['DefiLlama Diff / SOL Price Source', pac.reconciliation_diff_pct != null ? pac.reconciliation_diff_pct + '% vs DefiLlama' : 'Live RPC (Kamino SOL $' + (pac.sol_price_usd || 0).toFixed(2) + ')'],
           ['Cold Squads USDC / Hot Bridge USDC', '$' + (pac.cold_squads_usdc_vault.balance_usdc / 1e6).toFixed(2) + 'M (' + pac.cold_storage_share_pct + '%) / $' + (pac.hot_usdc_vault.balance_usdc / 1e3).toFixed(1) + 'k'],
-          ['Loan Pool Util / Max Cap', pac.loan_pool && pac.loan_pool.utilization_pct != null ? pac.loan_pool.utilization_pct.toFixed(3) + '% / ' + pac.loan_pool.utilization_max_pct.toFixed(0) + '% (' + pac.loan_pool.alarm + ')' : 'loan_pool API skipped in browser (fail-closed WARN)'],
+          ['Loan Pool Util / Max Cap', pac.loan_pool && pac.loan_pool.utilization_pct != null ? pac.loan_pool.utilization_pct.toFixed(3) + '% / ' + pac.loan_pool.utilization_max_pct.toFixed(0) + '% (' + pac.loan_pool.alarm + ')' : 'loan_pool API skipped in browser (fail-closed ' + SNAP.traffic_lights.pacifica_squads_por.status + ')'],
           ['JitoSOL Unified Margin / Flat Withdraw', 'NO (70/30 split) / $' + pac.flat_withdrawal_fee_usdc.toFixed(2) + ' USDC ($0 bridge)'],
         ],
       },
@@ -908,6 +909,7 @@ export function renderBasisGuardHtml(payload) {
         if (!v) throw new Error('Missing account ' + MAINNET_ACCOUNTS[i][0]);
         map[MAINNET_ACCOUNTS[i][0]] = {
           lamports: Number(v.lamports || 0),
+          owner: v.owner || null,
           u8: v.data && v.data[0] ? b64ToU8(v.data[0]) : new Uint8Array(0),
         };
       }
@@ -945,6 +947,12 @@ export function renderBasisGuardHtml(payload) {
       const jRefApy = Number(((Math.pow(1 + g, 340.69) - 1) * 100).toFixed(4));
 
       // Pacifica Squads PoR (165B SPL Token accounts + native SOL vaults priced via Kamino SOL reserve market_price_usd!)
+      if (map.pac_hot_usdc.owner !== SPL_TOKEN_PROGRAM_ID) {
+        throw new Error('Pacifica hot USDC account owner mismatch: ' + map.pac_hot_usdc.owner);
+      }
+      if (map.pac_cold_usdc.owner !== SPL_TOKEN_PROGRAM_ID) {
+        throw new Error('Pacifica cold USDC account owner mismatch: ' + map.pac_cold_usdc.owner);
+      }
       const hotU8 = map.pac_hot_usdc.u8;
       const coldU8 = map.pac_cold_usdc.u8;
       if (hotU8.length < 165 || coldU8.length < 165) {
@@ -968,7 +976,7 @@ export function renderBasisGuardHtml(payload) {
       const pacTvl = hotUsdc + coldUsdc + (hotSol + coldSol) * solPx;
       // Fail-closed parity with basisguard_onchain_oracle.mjs:612-618:
       // Browser CORS mode skips loan_pool REST API (loan_pool: null), so NEVER emit 'GREEN'.
-      const pacPorStatus = pacTvl >= 5_000_000 ? 'WARN' : 'RED';
+      const pacPorStatus = Number.isFinite(pacTvl) && pacTvl >= 5_000_000 ? 'WARN' : 'RED';
       const pacPorHeadline = '$' + (pacTvl / 1e6).toFixed(2) + 'M RPC PoR (loan_pool API skipped in browser)';
 
       // Jupiter Perps USDC Custody (2,000B)
@@ -1292,7 +1300,7 @@ export function renderBasisGuardHtml(payload) {
       const isRejection = p.expected_error_code != null;
       const ok = Boolean(p.rejected_as_expected);
       const outcomeText = String(p.expected_outcome || (isRejection ? 'Custom(' + p.expected_error_code + ')' : 'PASS'));
-      const isHybridPass = isRejection && /->\s*PASS/i.test(outcomeText);
+      const isHybridPass = isRejection && /->\\s*PASS/i.test(outcomeText);
       tbody.appendChild(
         el('tr', null, [
           el('td', { textContent: p.label }),
@@ -1339,10 +1347,12 @@ export function renderBasisGuardHtml(payload) {
     clearEl(out);
     try {
       const nonceAcct = DEVNET.verification?.live_svm_security_proofs?.durable_nonce_advance_nonce_rejection?.nonce_account || '5suDy8doZzyvFfCmmicYEZ2adQwqtMBVhqx32A1WpNb';
+      const vaultPda = DEVNET.vault_pda || DEVNET.verification?.vault_pda;
+      const marketPda = DEVNET.market_pda || DEVNET.verification?.market_pda;
       const reqList = [
         ['guardian', DEVNET.guardian_pda],
-        ...(DEVNET.vault_pda ? [['vault', DEVNET.vault_pda]] : []),
-        ...(DEVNET.market_pda ? [['market', DEVNET.market_pda]] : []),
+        ...(vaultPda ? [['vault', vaultPda]] : []),
+        ...(marketPda ? [['market', marketPda]] : []),
         ['nonce', nonceAcct],
         ['clock', SYSVAR_CLOCK_ID],
       ];

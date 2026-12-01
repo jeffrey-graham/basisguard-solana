@@ -1366,7 +1366,8 @@ export function planSolanaCarryExecution({
 
   const now = toBigI64(nowTs, 'nowTs');
   const winSecs = Number.isFinite(Number(validWindowSecs)) ? Math.max(1, Math.min(300, Math.floor(Number(validWindowSecs)))) : 180;
-  const validUntilTs = now + BigInt(winSecs);
+  const deadlineOverflows = now > I64_MAX - BigInt(winSecs);
+  const validUntilTs = deadlineOverflows ? I64_MAX : now + BigInt(winSecs);
 
   // Verify constitutional policy integrity on the decoded v2 Guardian state
   const policyCheck = validatePolicyParams({
@@ -1393,11 +1394,13 @@ export function planSolanaCarryExecution({
     mode,
   };
 
-  const gateResult = validateExecutionIntentLocal(guardianState, intentPayload, {
-    nowTs: now,
-    signer,
-    usesDurableNonce,
-  });
+  const gateResult = deadlineOverflows
+    ? { ok: false, errorCode: null, errorName: 'ArithmeticOverflow', reason: 'now_ts + validWindowSecs overflows i64' }
+    : validateExecutionIntentLocal(guardianState, intentPayload, {
+        nowTs: now,
+        signer,
+        usesDurableNonce,
+      });
 
   const warnings = [];
   if (venueBit !== VENUE.PACIFICA) {
@@ -1408,26 +1411,20 @@ export function planSolanaCarryExecution({
   const effectiveMint = mint ?? vaultState?.mint ?? null;
   const vaultPda = effectiveMint ? deriveVaultPda(programId, guardianPda.address, effectiveMint) : null;
 
-  const instructions = [];
-  if (policyCheck.ok && gateResult.ok) {
-    const ix06 = encodeValidateExecutionIntent(intentPayload);
-    instructions.push({
-      tag: '0x06',
-      name: mode === INTENT_MODE.REDUCE_ONLY ? 'ValidateExecutionIntent(REDUCE_ONLY)' : 'ValidateExecutionIntent(OPEN)',
-      program_id: programId,
-      accounts: [
-        { pubkey: signer, isSigner: true, isWritable: false },
-        { pubkey: guardianPda.address, isSigner: false, isWritable: true },
-        { pubkey: SYSVAR_INSTRUCTIONS_ID, isSigner: false, isWritable: false },
-      ],
-      wire_len: ix06.length,
-      wire_hex: Buffer.from(ix06).toString('hex'),
-    });
-  }
+  const vaultBindingFailure = !vaultState
+    ? null
+    : vaultState.guardian && vaultState.guardian !== guardianPda.address
+      ? fail(ERRORS.ERR_INVALID_PDA, `Vault guardian (${vaultState.guardian}) does not match Guardian PDA (${guardianPda.address})`)
+      : mint != null && vaultState.mint && mint !== vaultState.mint
+        ? fail(ERRORS.ERR_INVALID_TOKEN_ACCOUNT, `Requested mint (${mint}) does not match vault mint (${vaultState.mint})`)
+        : null;
 
   const vaultChecks = [];
   let effectiveVaultForWithdraw = vaultState;
   let effectiveOnchainBalForWithdraw = onchainTokenBalRaw;
+  let pendingIx12 = null;
+  let pendingIx14 = null;
+
   if (vaultState && vaultAllocateRaw != null) {
     const allocAmt = toBigU64(vaultAllocateRaw, 'vaultAllocateRaw');
     if (mode !== INTENT_MODE.OPEN) {
@@ -1438,6 +1435,47 @@ export function planSolanaCarryExecution({
         errorName: 'ERR_POLICY_OUT_OF_BOUNDS',
         reason: 'VaultAllocate (0x12) requires OPEN mode (shared validate_open_gate) and is forbidden in REDUCE_ONLY mode',
       });
+    } else if (usesDurableNonce) {
+      vaultChecks.push({
+        action: 'VAULT_ALLOCATE',
+        ...fail(ERRORS.ERR_DURABLE_NONCE_FORBIDDEN, 'Durable-nonce AdvanceNonceAccount forbidden'),
+      });
+    } else if (now <= 0n) {
+      vaultChecks.push({
+        action: 'VAULT_ALLOCATE',
+        ...fail(ERRORS.ERR_INVALID_CLOCK, 'Invalid clock timestamp <= 0'),
+      });
+    } else if (deadlineOverflows) {
+      vaultChecks.push({
+        action: 'VAULT_ALLOCATE',
+        ok: false,
+        errorCode: null,
+        errorName: 'ArithmeticOverflow',
+        reason: 'now_ts + validWindowSecs overflows i64',
+      });
+    } else if (allocAmt === 0n) {
+      vaultChecks.push({
+        action: 'VAULT_ALLOCATE',
+        ...fail(ERRORS.ERR_ZERO_AMOUNT, 'Allocation amount must be > 0'),
+      });
+    } else if (!policyCheck.ok) {
+      vaultChecks.push({
+        action: 'VAULT_ALLOCATE',
+        ok: false,
+        errorCode: policyCheck.errorCode,
+        errorName: policyCheck.errorName,
+        reason: policyCheck.reason,
+      });
+    } else if (!gateResult.ok) {
+      vaultChecks.push({
+        action: 'VAULT_ALLOCATE',
+        ok: false,
+        errorCode: gateResult.errorCode,
+        errorName: gateResult.errorName,
+        reason: gateResult.reason,
+      });
+    } else if (vaultBindingFailure) {
+      vaultChecks.push({ action: 'VAULT_ALLOCATE', ...vaultBindingFailure });
     } else {
       const curAlloc = toBigU64(vaultState.allocated_raw, 'allocated_raw');
       const maxAlloc = toBigU64(vaultState.max_allocation_raw, 'max_allocation_raw');
@@ -1452,24 +1490,17 @@ export function planSolanaCarryExecution({
       const overflow = newAlloc > U64_MAX;
       const capOk = !overflow && newAlloc <= maxAlloc;
       const liqOk = allocAmt <= effectiveLiq;
-      const allocOk = policyCheck.ok && gateResult.ok && capOk && liqOk && allocAmt > 0n;
+      const allocOk = capOk && liqOk;
       const allocCheck = {
         action: 'VAULT_ALLOCATE',
         ok: allocOk,
-        errorCode:
-          allocAmt === 0n
-            ? ERRORS.ERR_ZERO_AMOUNT
-            : !policyCheck.ok
-              ? policyCheck.errorCode
-              : !gateResult.ok
-                ? gateResult.errorCode
-                : overflow
-                  ? null
-                  : !capOk
-                    ? ERRORS.ERR_ALLOCATION_CAP_EXCEEDED
-                    : !liqOk
-                      ? ERRORS.ERR_INSUFFICIENT_LIQUIDITY
-                      : null,
+        errorCode: overflow
+          ? null
+          : !capOk
+            ? ERRORS.ERR_ALLOCATION_CAP_EXCEEDED
+            : !liqOk
+              ? ERRORS.ERR_INSUFFICIENT_LIQUIDITY
+              : null,
         ...(overflow ? { errorName: 'ArithmeticOverflow' } : {}),
       };
       vaultChecks.push(allocCheck);
@@ -1492,24 +1523,28 @@ export function planSolanaCarryExecution({
           perpLevBps,
           accountUsd: intentPayload.accountUsd,
         });
-        instructions.push({
+        pendingIx12 = {
           tag: '0x12',
           name: 'VaultAllocate',
           program_id: programId,
           vault_pda: vaultPda?.address || null,
           wire_len: ix12.length,
           wire_hex: Buffer.from(ix12).toString('hex'),
-        });
+        };
       }
     }
   }
 
+  let wdPreview = null;
   if (vaultState && vaultWithdrawShares != null) {
-    let wdPreview;
     if (usesDurableNonce) {
       wdPreview = { ...fail(ERRORS.ERR_DURABLE_NONCE_FORBIDDEN, 'Durable-nonce AdvanceNonceAccount forbidden'), payout: 0n, warnings: [] };
     } else if (now <= 0n) {
       wdPreview = { ...fail(ERRORS.ERR_INVALID_CLOCK, 'Invalid clock timestamp <= 0'), payout: 0n, warnings: [] };
+    } else if (deadlineOverflows) {
+      wdPreview = { ok: false, errorCode: null, errorName: 'ArithmeticOverflow', reason: 'now_ts + validWindowSecs overflows i64', payout: 0n, warnings: [] };
+    } else if (vaultBindingFailure) {
+      wdPreview = { ...vaultBindingFailure, payout: 0n, warnings: [] };
     } else {
       wdPreview = previewWithdrawPayout(vaultWithdrawShares, effectiveVaultForWithdraw, now, {
         onchainTokenBalRaw: effectiveOnchainBalForWithdraw,
@@ -1518,10 +1553,9 @@ export function planSolanaCarryExecution({
     warnings.push(...(wdPreview.warnings || []));
     const wdCheck = { action: 'VAULT_WITHDRAW', pause_safe: true, ...wdPreview };
     vaultChecks.push(wdCheck);
-    // On-chain 0x14 VaultWithdraw is permissionless and pause-safe (bypasses OFF_PAUSED & validate_open_gate)
     if (wdPreview.ok) {
       const ix14 = encodeVaultWithdraw({ validUntilTs, sharesToBurn: vaultWithdrawShares });
-      instructions.push({
+      pendingIx14 = {
         tag: '0x14',
         name: 'VaultWithdraw',
         program_id: programId,
@@ -1529,11 +1563,37 @@ export function planSolanaCarryExecution({
         pause_safe: true,
         wire_len: ix14.length,
         wire_hex: Buffer.from(ix14).toString('hex'),
-      });
+      };
     }
   }
 
   const allVaultChecksOk = vaultChecks.every((vc) => vc.ok);
+  const approved = Boolean(policyCheck.ok && gateResult.ok && allVaultChecksOk);
+
+  // Never emit risk-increasing carry instructions (0x06 / 0x12) when the combined plan fails!
+  // Standalone pause-safe 0x14 VaultWithdraw (when no vaultAllocateRaw bundle was requested) remains
+  // emittable even while Guardian is paused or OPEN gate rejects, matching vault.rs:process_vault_withdraw.
+  const instructions = [];
+  if (approved) {
+    const ix06 = encodeValidateExecutionIntent(intentPayload);
+    instructions.push({
+      tag: '0x06',
+      name: mode === INTENT_MODE.REDUCE_ONLY ? 'ValidateExecutionIntent(REDUCE_ONLY)' : 'ValidateExecutionIntent(OPEN)',
+      program_id: programId,
+      accounts: [
+        { pubkey: signer, isSigner: true, isWritable: false },
+        { pubkey: guardianPda.address, isSigner: false, isWritable: true },
+        { pubkey: SYSVAR_INSTRUCTIONS_ID, isSigner: false, isWritable: false },
+      ],
+      wire_len: ix06.length,
+      wire_hex: Buffer.from(ix06).toString('hex'),
+    });
+    if (pendingIx12) instructions.push(pendingIx12);
+    if (pendingIx14) instructions.push(pendingIx14);
+  } else if (pendingIx14 && vaultAllocateRaw == null) {
+    instructions.push(pendingIx14);
+  }
+
   const vaultCheck =
     vaultChecks.length === 0
       ? null
@@ -1553,7 +1613,7 @@ export function planSolanaCarryExecution({
   return {
     dry_run_only: DRY_RUN_ONLY,
     mainnet_spend_usd: 0,
-    approved: Boolean(policyCheck.ok && gateResult.ok && allVaultChecksOk),
+    approved,
     policy_check: policyCheck,
     guardian_gate: gateResult,
     vault_check: vaultCheck,
@@ -1581,7 +1641,8 @@ export function planSolanaCarryExecution({
 /**
  * Permissionless, pause-safe `0x14 VaultWithdraw` dry-run planner matching `vault.rs:process_vault_withdraw`.
  * Any depositor with vault shares can redeem liquid vested assets even while the Guardian is paused
- * or without operator privileges (still enforces durable-nonce rejection, fresh clock, orphan guard & vesting).
+ * or without operator privileges (still enforces durable-nonce rejection, fresh clock, guardian/mint binding,
+ * orphan guard & vesting).
  */
 export function planVaultWithdraw({
   programId,
@@ -1617,7 +1678,8 @@ export function planVaultWithdraw({
 
   const now = toBigI64(nowTs, 'nowTs');
   const winSecs = Number.isFinite(Number(validWindowSecs)) ? Math.max(1, Math.min(300, Math.floor(Number(validWindowSecs)))) : 180;
-  const validUntilTs = now + BigInt(winSecs);
+  const deadlineOverflows = now > I64_MAX - BigInt(winSecs);
+  const validUntilTs = deadlineOverflows ? I64_MAX : now + BigInt(winSecs);
   const sharesBig = toBigU64(sharesToBurn, 'sharesToBurn');
 
   const guardianPda = deriveGuardianPda(programId, guardianState.pda_seed_key || guardianState.admin, PDA_SPEC.GUARDIAN.seed);
@@ -1629,6 +1691,22 @@ export function planVaultWithdraw({
     wdPreview = { ...fail(ERRORS.ERR_DURABLE_NONCE_FORBIDDEN, 'Durable-nonce AdvanceNonceAccount forbidden'), payout: 0n, warnings: [] };
   } else if (now <= 0n) {
     wdPreview = { ...fail(ERRORS.ERR_INVALID_CLOCK, 'Invalid clock timestamp <= 0'), payout: 0n, warnings: [] };
+  } else if (deadlineOverflows) {
+    wdPreview = { ok: false, errorCode: null, errorName: 'ArithmeticOverflow', reason: 'now_ts + validWindowSecs overflows i64', payout: 0n, warnings: [] };
+  } else if (sharesBig === 0n) {
+    wdPreview = { ...fail(ERRORS.ERR_ZERO_AMOUNT, 'sharesToBurn must be > 0'), payout: 0n, warnings: [] };
+  } else if (vaultState.guardian && vaultState.guardian !== guardianPda.address) {
+    wdPreview = {
+      ...fail(ERRORS.ERR_INVALID_PDA, `Vault guardian (${vaultState.guardian}) does not match Guardian PDA (${guardianPda.address})`),
+      payout: 0n,
+      warnings: [],
+    };
+  } else if (mint != null && vaultState.mint && mint !== vaultState.mint) {
+    wdPreview = {
+      ...fail(ERRORS.ERR_INVALID_TOKEN_ACCOUNT, `Requested mint (${mint}) does not match vault mint (${vaultState.mint})`),
+      payout: 0n,
+      warnings: [],
+    };
   } else if (receiptShares != null && sharesBig > toBigU64(receiptShares, 'receiptShares')) {
     wdPreview = {
       ok: false,

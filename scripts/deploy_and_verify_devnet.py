@@ -1104,7 +1104,8 @@ def _get_latest_blockhash(rpc_url: str) -> Tuple[str, int]:
     return str(resp["result"]["value"]["blockhash"]), int(resp["result"]["context"]["slot"])
 
 
-def _get_chain_timestamp(rpc_url: str) -> int:
+def _get_chain_timestamp(rpc_url: str, *, strict_onchain: bool = False) -> int:
+    last_err: Optional[Exception] = None
     try:
         info = _rpc(
             rpc_url,
@@ -1116,16 +1117,45 @@ def _get_chain_timestamp(rpc_url: str) -> int:
                 ts = struct.unpack_from("<q", raw, 32)[0]
                 if ts > 0:
                     return int(ts)
-    except Exception:
-        pass
+    except Exception as exc:
+        last_err = exc
     try:
         slot = int(_rpc(rpc_url, {"jsonrpc": "2.0", "id": 1, "method": "getSlot", "params": [{"commitment": "confirmed"}]})["result"])
         bt = _rpc(rpc_url, {"jsonrpc": "2.0", "id": 1, "method": "getBlockTime", "params": [slot]})["result"]
         if bt is not None and int(bt) > 0:
             return int(bt)
-    except Exception:
-        pass
+    except Exception as exc:
+        last_err = exc
+    if strict_onchain:
+        raise RuntimeError(f"Unable to read on-chain SysvarC1ock/blockTime from {rpc_url}: {last_err}")
     return int(time.time())
+
+
+def _wait_for_chain_timestamp(
+    rpc_url: str,
+    target_ts: int,
+    *,
+    timeout_s: float = 60.0,
+    poll_interval_s: float = 1.0,
+    label: str = "target_ts",
+) -> int:
+    deadline = time.time() + timeout_s
+    last_ts: Optional[int] = None
+    last_err: Optional[Exception] = None
+    while True:
+        try:
+            chain_ts = _get_chain_timestamp(rpc_url, strict_onchain=True)
+            last_ts = chain_ts
+            if chain_ts >= target_ts:
+                return chain_ts
+        except Exception as exc:
+            last_err = exc
+        if time.time() >= deadline:
+            raise TimeoutError(
+                f"Timed out waiting for Devnet clock ({last_ts}) >= {label} ({target_ts})"
+                + (f" (last RPC error: {last_err})" if last_err else "")
+            )
+        time.sleep(poll_interval_s)
 
 
 def _get_rent_exempt(rpc_url: str, size: int) -> int:
@@ -1372,7 +1402,9 @@ def deploy_sbf_binary(
     onchain_buf_payload = b""
     if buf_info and buf_info.get("owner") == BPF_LOADER_UPGRADEABLE_ID:
         raw_buf = base64.b64decode(buf_info["data"][0])
-        if len(raw_buf) == buf_space and raw_buf[5:37] == dep_pub:
+        header_ok = len(raw_buf) >= BUFFER_METADATA_SIZE and raw_buf[:5] == b"\x01\x00\x00\x00\x01"
+        authority_ok = header_ok and raw_buf[5:37] == dep_pub
+        if len(raw_buf) == buf_space and authority_ok:
             onchain_buf_payload = raw_buf[BUFFER_METADATA_SIZE:]
             print(f"[+] Resuming existing on-chain Buffer {buf_addr} ({buf_space} bytes)")
         else:
@@ -1380,7 +1412,7 @@ def deploy_sbf_binary(
             if buf_lamports > 0:
                 raise RuntimeError(
                     f"Existing on-chain BPF buffer {buf_addr} holds {buf_lamports / 1e9:.6f} SOL "
-                    f"(size={len(raw_buf)}B vs expected {buf_space}B, authority_match={raw_buf[5:37] == dep_pub}). "
+                    f"(size={len(raw_buf)}B vs expected {buf_space}B, header_ok={header_ok}, authority_match={authority_ok}). "
                     f"Close/reclaim {buf_addr} first or pass a fresh --buffer-keypair instead of overwriting {buffer_keypair_path}."
                 )
             buf_info = None
@@ -1962,6 +1994,7 @@ def run_live_svm_security_proofs(
         None,
     )
     p16_premature["cancel_subproof_passed"] = bool(p16_cancel["rejected_as_expected"])
+    p16_premature["rejected_as_expected"] = bool(p16_premature["rejected_as_expected"]) and bool(p16_cancel["rejected_as_expected"])
     proofs["admin_transfer_propose_premature_accept_and_cancel"] = p16_premature
 
     # Proofs 17..20: Full Live SPL Vault (`BGV2`) & Prediction Market (`BGM2`) Lifecycles
@@ -2134,17 +2167,12 @@ def run_live_svm_security_proofs(
         )
 
         # Deterministically poll Devnet SysvarC1ock past yield vesting unlock before post-vesting 0x14 VaultWithdraw
+        if int(v_state_mid["locked_yield_raw"]) <= 0:
+            raise RuntimeError(f"Expected locked_yield_raw > 0 after VaultReturn(+yield), got {v_state_mid['locked_yield_raw']}")
         vest_unlock_ts = int(v_state_mid["yield_lock_ts"]) + int(v_state_mid["yield_vesting_secs"]) + 1
-        vest_deadline = time.time() + 60.0
-        while True:
-            chain_ts = _get_chain_timestamp(rpc_url)
-            if chain_ts >= vest_unlock_ts:
-                break
-            if time.time() >= vest_deadline:
-                raise TimeoutError(
-                    f"Timed out waiting for Devnet clock ({chain_ts}) >= yield vesting unlock ({vest_unlock_ts})"
-                )
-            time.sleep(1.0)
+        chain_ts = _wait_for_chain_timestamp(
+            rpc_url, vest_unlock_ts, timeout_s=60.0, poll_interval_s=1.0, label="yield vesting unlock"
+        )
         bh_str, _ = _get_latest_blockhash(rpc_url)
         tx_wd = build_legacy_tx(
             (dep_seed, dep_pub),
@@ -2173,7 +2201,9 @@ def run_live_svm_security_proofs(
             "paused_realize_loss_passed": bool(p18_loss_paused["rejected_as_expected"]),
             "loss_exceeds_allocated_6033_rejected": bool(p18_loss_overflow["rejected_as_expected"]),
             "txs": {"init_and_deposit": v_init_sig, "allocate": v_alloc_sig, "return_yield": v_ret_sig, "withdraw": v_wd_sig},
-            "rejected_as_expected": True,
+            "rejected_as_expected": bool(p18_vest_block["rejected_as_expected"])
+            and bool(p18_loss_paused["rejected_as_expected"])
+            and bool(p18_loss_overflow["rejected_as_expected"]),
         }
 
         # Proof 19 & 20: Full Live SPL `BasisMarket` (`BGM2`) Lifecycle
@@ -2235,17 +2265,10 @@ def run_live_svm_security_proofs(
         )
         m_create_sig = _send_and_confirm(rpc_url, tx_mkt, "CreateMarketAndPlaceBets")
 
-        # Wait for Devnet Clock >= resolve_ts (bounded timeout prevents infinite hang on RPC stall)
-        wait_deadline = time.time() + 180.0
-        while True:
-            cur_ts = _get_chain_timestamp(rpc_url)
-            if cur_ts >= resolve_ts + 1:
-                break
-            if time.time() >= wait_deadline:
-                raise TimeoutError(f"Timed out waiting for Devnet clock ({cur_ts}) >= resolve_ts+1 ({resolve_ts + 1})")
-            time.sleep(2.0)
-
-        chain_ts = _get_chain_timestamp(rpc_url)
+        # Wait for Devnet Clock >= resolve_ts + 1 strictly via on-chain SysvarC1ock (never local wall-clock fallback!)
+        chain_ts = _wait_for_chain_timestamp(
+            rpc_url, resolve_ts + 1, timeout_s=180.0, poll_interval_s=2.0, label="resolve_ts+1"
+        )
         # Proof 19: Active non-admin OPERATOR rejected (`6006`) + admin mismatched carry (`YES` with 200 < 409 -> `InvalidArgument`)
         eph_adm_seed, eph_adm_pub, eph_adm_addr = _new_ephemeral_keypair()
         eph_op_seed, eph_op_pub, _ = _new_ephemeral_keypair()
@@ -2289,6 +2312,7 @@ def run_live_svm_security_proofs(
             {"InstructionError": [0, "InvalidArgument"]},
         )
         p19_auth["mismatched_carry_rejected"] = bool(p19_mismatch["rejected_as_expected"])
+        p19_auth["rejected_as_expected"] = bool(p19_auth["rejected_as_expected"]) and bool(p19_mismatch["rejected_as_expected"])
         proofs["market_resolve_auth_and_carry_consistency_rejection"] = p19_auth
 
         # Confirmed `0x22 ResolveMarket` (admin PASS) + `0x23 ClaimPayout` (PASS)

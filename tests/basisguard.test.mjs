@@ -1020,7 +1020,7 @@ test('execution_adapter.mjs enforces DRY_RUN_ONLY, decodes all 5 v2 PDAs, checks
   assert.equal(drainedChain.vault_checks[0].ok, true);
   assert.equal(drainedChain.vault_checks[1].ok, false);
   assert.equal(drainedChain.vault_checks[1].errorCode, ERRORS.ERR_INSUFFICIENT_LIQUIDITY);
-  assert.equal(drainedChain.instructions.some((ix) => ix.tag === '0x14'), false);
+  assert.equal(drainedChain.instructions.length, 0, 'Failed chained plan must NOT emit stray 0x06 or 0x12 instructions');
 
   // Full-exit after a small allocation (1M) MUST also fail the post-allocation orphan guard (allocated_raw > 0)
   const orphanChain = planSolanaCarryExecution({
@@ -1038,6 +1038,86 @@ test('execution_adapter.mjs enforces DRY_RUN_ONLY, decodes all 5 v2 PDAs, checks
   });
   assert.equal(orphanChain.approved, false);
   assert.equal(orphanChain.vault_checks[1].errorCode, ERRORS.ERR_INSUFFICIENT_LIQUIDITY);
+  assert.equal(orphanChain.instructions.length, 0, 'Failed orphan-guarded chained plan must emit zero instructions');
+
+  // Failed REDUCE_ONLY + vaultAllocateRaw & failed alloc + valid withdraw must also emit zero partial instructions
+  assert.equal(roAllocPlan.instructions.length, 0, 'Rejected REDUCE_ONLY + VaultAllocate must not emit stray 0x06');
+  assert.equal(bothPlan.instructions.length, 0, 'Rejected combined VaultAllocate + VaultWithdraw must not emit partial instructions');
+
+  // Vault guardian / mint binding mismatches must fail cleanly matching vault.rs (6001 / 6027)
+  const wrongGuardWd = planVaultWithdraw({
+    programId: prog,
+    guardianState: gState,
+    vaultState: { ...vState, guardian: admin },
+    depositor: bettor,
+    mint,
+    sharesToBurn: 1_000_000_000n,
+    nowTs: nowTs + 10n,
+  });
+  assert.equal(wrongGuardWd.approved, false);
+  assert.equal(wrongGuardWd.vault_check.errorCode, ERRORS.ERR_INVALID_PDA);
+  assert.equal(wrongGuardWd.instructions.length, 0);
+
+  const wrongMintWd = planVaultWithdraw({
+    programId: prog,
+    guardianState: gState,
+    vaultState: vState,
+    depositor: bettor,
+    mint: 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+    sharesToBurn: 1_000_000_000n,
+    nowTs: nowTs + 10n,
+  });
+  assert.equal(wrongMintWd.approved, false);
+  assert.equal(wrongMintWd.vault_check.errorCode, ERRORS.ERR_INVALID_TOKEN_ACCOUNT);
+  assert.equal(wrongMintWd.instructions.length, 0);
+
+  const wrongGuardCarry = planSolanaCarryExecution({
+    programId: prog,
+    guardianState: gState,
+    vaultState: { ...vState, guardian: admin },
+    mint,
+    signer: operator,
+    nowTs: nowTs + 10n,
+    accountUsd: 10_000,
+    spreadBps: 2,
+    basisBps: -5,
+    vaultAllocateRaw: 1_000_000n,
+  });
+  assert.equal(wrongGuardCarry.approved, false);
+  assert.equal(wrongGuardCarry.vault_check.errorCode, ERRORS.ERR_INVALID_PDA);
+  assert.equal(wrongGuardCarry.instructions.length, 0);
+
+  // Near-I64_MAX clock must return clean ArithmeticOverflow instead of throwing RangeError
+  const ovfWd = planVaultWithdraw({
+    programId: prog,
+    guardianState: gState,
+    vaultState: vState,
+    depositor: bettor,
+    mint,
+    sharesToBurn: 1_000_000_000n,
+    nowTs: (1n << 63n) - 10n,
+  });
+  assert.equal(ovfWd.approved, false);
+  assert.equal(ovfWd.vault_check.errorName, 'ArithmeticOverflow');
+  assert.equal(ovfWd.instructions.length, 0);
+
+  // VaultAllocate error ordering: durable-nonce (6003) precedes zero-amount (6032), matching vault.rs
+  const nonceZeroAlloc = planSolanaCarryExecution({
+    programId: prog,
+    guardianState: gState,
+    vaultState: vState,
+    mint,
+    signer: operator,
+    nowTs: nowTs + 10n,
+    accountUsd: 10_000,
+    spreadBps: 2,
+    basisBps: -5,
+    usesDurableNonce: true,
+    vaultAllocateRaw: 0n,
+  });
+  assert.equal(nonceZeroAlloc.approved, false);
+  assert.equal(nonceZeroAlloc.vault_check.errorCode, ERRORS.ERR_DURABLE_NONCE_FORBIDDEN);
+  assert.equal(nonceZeroAlloc.instructions.length, 0);
 
   // When allocation leaves enough post-alloc liquid (11M - 4M = 7M >= ~2.2M payout for 20% shares), all 3 ixs pass!
   const okChain = planSolanaCarryExecution({
@@ -1315,6 +1395,48 @@ with tempfile.TemporaryDirectory() as td:
             raise AssertionError("Should have failed pre-deploy balance check before DeployWithMaxDataLen")
         except RuntimeError as exc:
             assert "DeployWithMaxDataLen" in str(exc)
+
+        # 2d) Immutable BPF buffer (option=0 None authority, stale dep_pub bytes at [5:37]) must NOT resume
+        immutable_buf = _b64.b64encode(b"\\x01\\x00\\x00\\x00\\x00" + dep_pub + good_bytes).decode()
+        def _rpc_immutable(_url, payload):
+            acc = payload["params"][0]
+            if acc == prog_addr:
+                return {"result": {"value": None}}
+            if acc == buf_addr:
+                return {"result": {"value": {"owner": dv.BPF_LOADER_UPGRADEABLE_ID, "lamports": buf_rent, "data": [immutable_buf, "base64"]}}}
+            raise AssertionError("Unexpected RPC: " + str(payload))
+        dv._rpc = _rpc_immutable
+        try:
+            dv.deploy_sbf_binary(good_elf, rpc_url="https://api.devnet.solana.com", deployer_keypair_path=dep_kp, program_keypair_path=prog_kp, buffer_keypair_path=buf_kp)
+            raise AssertionError("Should have rejected immutable BPF buffer with None authority tag")
+        except RuntimeError as exc:
+            assert "header_ok=False" in str(exc) and "Close/reclaim" in str(exc)
+
+        # 2e) Deterministic on-chain _wait_for_chain_timestamp must NOT fall back to local wall clock on RPC errors
+        import struct as _struct
+        seq = ["err", 100, 102, 104]
+        idx_box = [0]
+        def _rpc_clock(_url, payload):
+            i = idx_box[0]
+            idx_box[0] += 1
+            cur = seq[min(i, len(seq) - 1)]
+            if cur == "err":
+                raise RuntimeError("HTTP 429")
+            if payload["method"] == "getAccountInfo":
+                raw_clk = b"\\x00" * 32 + _struct.pack("<q", cur)
+                return {"result": {"value": {"data": [_b64.b64encode(raw_clk).decode(), "base64"]}}}
+            raise RuntimeError("fallback should not be needed")
+        dv._rpc = _rpc_clock
+        got_ts = dv._wait_for_chain_timestamp("https://api.devnet.solana.com", 104, timeout_s=5.0, poll_interval_s=0.01, label="vest")
+        assert got_ts == 104 and idx_box[0] >= 4, f"Expected wait through transient error & ticks, got ts={got_ts} calls={idx_box[0]}"
+
+        # Stalled clock + RPC errors must raise TimeoutError even though local time.time() >> target_ts
+        dv._rpc = lambda _u, _p: (_ for _ in ()).throw(RuntimeError("HTTP 429"))
+        try:
+            dv._wait_for_chain_timestamp("https://api.devnet.solana.com", 104, timeout_s=0.05, poll_interval_s=0.01, label="vest")
+            raise AssertionError("Should have timed out instead of using local wall clock")
+        except TimeoutError as exc:
+            assert "Timed out waiting for Devnet clock" in str(exc)
     finally:
         dv._rpc = orig_rpc
         dv._get_rent_exempt = orig_rent
@@ -1360,7 +1482,8 @@ test('index.html has zero .innerHTML, zero asymptote extrapolations, <=48 SVGs, 
   assert.ok(html.includes('MAX_ACCTS_PER_CALL = 8'), 'Mainnet browser refresh must chunk <=10 accounts per getMultipleAccounts call for PublicNode CORS');
   assert.ok(html.includes("pacTvl >= 5_000_000 ? 'WARN' : 'RED'"), 'Browser Pacifica PoR must fail closed to WARN/RED when loan_pool REST API is skipped');
   assert.ok(html.includes('M RPC PoR (loan_pool API skipped in browser)'), 'Browser Pacifica PoR missing explicit loan_pool-skipped headline');
-  assert.ok(html.includes('hotU8[108] !== 1') && html.includes('coldU8[108] !== 1') && html.includes('USDC_MINT_ID'), 'Browser Pacifica PoR must validate SPL state===1 and USDC mint');
+  assert.ok(html.includes('hotU8[108] !== 1') && html.includes('coldU8[108] !== 1') && html.includes('USDC_MINT_ID') && html.includes('SPL_TOKEN_PROGRAM_ID'), 'Browser Pacifica PoR must validate SPL owner, state===1 and USDC mint');
+  assert.ok(html.includes('/->\\s*PASS/i') && !html.includes('/->s*PASS/i'), 'Proof #18 hybrid outcome regex must escape whitespace cleanly as /->\\s*PASS/i');
   assert.ok(html.includes('completed Nov 30 21:24Z, 7/7 PASS'), 'Dashboard must transparently attribute Nov 30 soak completion vs Dec 1 v2 integration');
   assert.ok(html.includes('interpolated toward $50k L2 depth'), 'Dashboard must label intermediate $10k-$50k slider values as interpolated toward $50k L2 depth');
   assert.ok(html.includes('pacifica_taker_max_dd_pct') && html.includes('hl_taker_max_dd_pct'), 'Dashboard calculator must wire true Taker Max DD');
@@ -1501,6 +1624,11 @@ test('index.html has zero .innerHTML, zero asymptote extrapolations, <=48 SVGs, 
   const devText = collectText(devGrid);
   const devHrefs = collectHrefs(devGrid);
   assert.ok(devText.includes('Custom(6026) while vesting -> PASS post-vesting'), 'Proof #18 full expected_outcome must NOT be truncated');
+  const findRows = (n) => (n.tagName === 'TR' ? [n] : (n.children || []).flatMap(findRows));
+  const p18Row = findRows(devGrid).find((tr) => collectText(tr).includes('Full SPL BGV2 Lifecycle (Proof #18)'));
+  assert.ok(p18Row, 'Missing Proof #18 table row in synthetic v2 DOM');
+  assert.equal(p18Row.children[1].className, 'pos', 'Proof #18 hybrid outcome cell must have pos class');
+  assert.equal(collectText(p18Row.children[3]).trim(), 'PROVEN', 'Proof #18 hybrid outcome badge must be PROVEN (not REJECTED)');
   assert.ok(nodesById.get('devnet-headline-pill').textContent.includes('SBFv3 v2 LIVE: 129.8 KiB (132,880 B)'), 'devnet-headline-pill must update dynamically for live v2');
   assert.ok(devHrefs.includes(syntheticV2Devnet.vault_pda_explorer_url), 'Missing clickable BGV2 vault PDA Explorer link');
   assert.ok(devHrefs.includes(syntheticV2Devnet.market_pda_explorer_url), 'Missing clickable BGM2 market PDA Explorer link');
@@ -1520,7 +1648,7 @@ test('index.html has zero .innerHTML, zero asymptote extrapolations, <=48 SVGs, 
   assert.ok(calc500TakerText.includes(bench.account_size_truth_table.usd_500.pacifica_taker_max_dd_pct.toFixed(2) + '%'));
 });
 
-test('Browser refreshMainnetLive validates Pacifica SPL state===1, USDC mint & cold owner and fails closed to WARN without loan_pool', async () => {
+test('Browser refreshMainnetLive validates Pacifica SPL owner, state===1, USDC mint & cold owner and fails closed to WARN/RED without loan_pool', async () => {
   const html = readFileSync(join(REPO_ROOT, 'index.html'), 'utf8');
   const jsCode = html.match(/<\/script>\s*<script>([\s\S]*?)<\/script>\s*<\/body>/)[1];
   const embeddedText = html.match(/<script id="basisguard-data" type="application\/json">([\s\S]*?)<\/script>/)[1];
@@ -1533,11 +1661,19 @@ test('Browser refreshMainnetLive validates Pacifica SPL state===1, USDC mint & c
     b.writeUInt8(state, 108);
     return b;
   };
+  const SPL_TOKEN_PROG = 'TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA';
   const USDC_MINT = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
   const COLD_OWNER = '5kwCMKjE3Krvs7cHfcQ9kBkGyPQphd3oJ4KnsXcpMoVc';
   const HOT_OWNER = '9Gdmhq4Gv1LnNMp7aiS1HSVd7pNnXNMsbuXALCQRmGjY';
 
-  const makeAccountsMap = ({ hotMint = USDC_MINT, hotState = 1, coldState = 1, coldAmount = 21_500_000_000_000n } = {}) => {
+  const makeAccountsMap = ({
+    hotMint = USDC_MINT,
+    hotState = 1,
+    coldState = 1,
+    coldAmount = 21_500_000_000_000n,
+    hotProgramOwner = SPL_TOKEN_PROG,
+    coldProgramOwner = SPL_TOKEN_PROG,
+  } = {}) => {
     const kUsdc = makeSyntheticKaminoReserve({ decimals: 6, useTimestamp: true });
     const kSol = makeSyntheticKaminoReserve({ decimals: 9, marketPrice: 75.0, useTimestamp: true });
     const kJito = makeSyntheticKaminoReserve({ decimals: 9, marketPrice: 95.0, useTimestamp: false });
@@ -1568,8 +1704,16 @@ test('Browser refreshMainnetLive validates Pacifica SPL state===1, USDC mint & c
       d4A2prbA2whesmvHaL88BH6Ewn5N4bTSU2Ze8P6Bc4Q: { lamports: 1, data: [kSol.toString('base64'), 'base64'] },
       EVbyPKrHG6WBfm4dLxLMJpUDY43cCAcHSpV3KYjKsktW: { lamports: 1, data: [kJito.toString('base64'), 'base64'] },
       Jito4APyf642JPZPx3hGc6WWJ8zPKtRbRs4P815Awbb: { lamports: 1, data: [jPool.toString('base64'), 'base64'] },
-      '72R843XwZxqWhsJceARQQTTbYtWy6Zw9et2YV4FpRHTa': { lamports: 1, data: [makeSpl({ mint: hotMint, owner: HOT_OWNER, amountRaw: 850_000_000_000n, state: hotState }).toString('base64'), 'base64'] },
-      FvGqozihHY4Mmh4Nmx2rkXnMDcumiXEbjxA9oRu3mUeJ: { lamports: 1, data: [makeSpl({ mint: USDC_MINT, owner: COLD_OWNER, amountRaw: coldAmount, state: coldState }).toString('base64'), 'base64'] },
+      '72R843XwZxqWhsJceARQQTTbYtWy6Zw9et2YV4FpRHTa': {
+        lamports: 1,
+        owner: hotProgramOwner,
+        data: [makeSpl({ mint: hotMint, owner: HOT_OWNER, amountRaw: 850_000_000_000n, state: hotState }).toString('base64'), 'base64'],
+      },
+      FvGqozihHY4Mmh4Nmx2rkXnMDcumiXEbjxA9oRu3mUeJ: {
+        lamports: 1,
+        owner: coldProgramOwner,
+        data: [makeSpl({ mint: USDC_MINT, owner: COLD_OWNER, amountRaw: coldAmount, state: coldState }).toString('base64'), 'base64'],
+      },
       '9sSr35zwnFTuv2kZ86i55sR9dqQLTG663homexrLYgYu': { lamports: 2_000_000_000_000, data: ['', 'base64'] },
       '8nFeyzTFhUXp11raJkSSvZWn9GXDjcrGq8LuzP9aKtg8': { lamports: 500_000_000, data: ['', 'base64'] },
       G18jKKXQwBbrHeiK3C9MRXhkHsLHf7XgCSisykV46EZa: { lamports: 1, data: [jc.toString('base64'), 'base64'] },
@@ -1676,10 +1820,12 @@ test('Browser refreshMainnetLive validates Pacifica SPL state===1, USDC mint & c
   assert.ok(okRes.statusText.includes('(0 errors)'), `Expected 0 errors, got: ${okRes.statusText}`);
   assert.equal(okRes.pacBadge, 'WARN', 'Browser Pacifica PoR without loan_pool must fail closed to WARN, never GREEN');
   assert.ok(okRes.pacText.includes('RPC PoR (loan_pool API skipped in browser)'));
+  assert.ok(okRes.pacText.includes('fail-closed WARN'));
 
-  // 2. Low TVL (<$5M) MUST fail closed to RED
+  // 2. Low TVL (<$5M) MUST fail closed to RED (including loan_pool row label!)
   const lowRes = await runRefreshCase({ coldAmount: 1_000_000_000_000n });
   assert.equal(lowRes.pacBadge, 'RED');
+  assert.ok(lowRes.pacText.includes('fail-closed RED') && !lowRes.pacText.includes('fail-closed WARN'));
 
   // 3. Frozen SPL account (state !== 1) MUST be rejected
   const frozenRes = await runRefreshCase({ coldState: 2 });
@@ -1688,6 +1834,10 @@ test('Browser refreshMainnetLive validates Pacifica SPL state===1, USDC mint & c
   // 4. Wrong mint MUST be rejected
   const badMintRes = await runRefreshCase({ hotMint: 'So11111111111111111111111111111111111111112' });
   assert.ok(badMintRes.statusText.includes('mint mismatch'));
+
+  // 5. Non-Tokenkeg account owner MUST be rejected
+  const badOwnerRes = await runRefreshCase({ coldProgramOwner: '11111111111111111111111111111111' });
+  assert.ok(badOwnerRes.statusText.includes('account owner mismatch'));
 });
 
 test('README.md metrics match data/*.json artifacts verbatim (zero stale numbers)', () => {
