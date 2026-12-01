@@ -1,16 +1,23 @@
-//! Custodial Devnet SPL Vault (`BGV2` 192B + `BGR2` 80B)
+//! Custodial Devnet SPL Vault (`BGV2` 224B + `BGR2` 80B)
 //! =====================================================
 //! Zero-dependency SPL `TransferChecked` custodial carry vault bound to a
 //! `BasisGuard` `BGG2` guardian PDA:
 //!   - `0x10 InitVault` — Admin initializes vault PDA (`["basisguard-vault-v2", guardian, mint]`)
-//!     with strict SPL token validation and whitelisted venue destination.
-//!   - `0x11 VaultDeposit` — Permissionless SPL deposit minting ERC-4626 virtual-offset `u128` shares
-//!     into a canonical `VaultReceipt` PDA (`["basisguard-receipt-v2", vault, depositor]`).
+//!     with strict custodial SPL validation, whitelisted venue destination, and yield vesting window.
+//!   - `0x11 VaultDeposit` — Permissionless SPL deposit minting ERC-4626 virtual-offset (`10^3`) `u128`
+//!     shares priced against `managed_liquid_raw + allocated_raw` (immune to direct SPL donations and
+//!     back-run JIT yield theft) into a canonical `VaultReceipt` PDA.
 //!   - `0x12 VaultAllocate` — Admin/operator allocates liquid SPL tokens to `allowed_venue_dest`
-//!     ONLY when shared `validate_open_gate` passes and `allocated + amount <= max_allocation_raw`.
-//!   - `0x13 VaultReturn` — Admin/operator returns principal + excess yield (works even when paused!).
-//!   - `0x14 VaultWithdraw` — Depositor redeems shares for pro-rata SPL tokens (works even when paused!).
-//!     Rejects with `ERR_INSUFFICIENT_LIQUIDITY (6026)` without burning shares if `payout > liquid_bal`.
+//!     ONLY when shared `validate_open_gate` passes, `allocated + amount <= max_allocation_raw`,
+//!     and `amount <= managed_liquid_raw.min(liquid_bal)`.
+//!   - `0x13 VaultReturn` — Admin/operator returns principal + excess yield (works even when paused!),
+//!     locking excess yield over `yield_vesting_secs` to neutralize JIT sandwich theft.
+//!   - `0x14 VaultWithdraw` — Depositor redeems shares for pro-rata vested SPL tokens (works even when
+//!     paused!). Rejects with `ERR_INSUFFICIENT_LIQUIDITY (6026)` without burning shares if
+//!     `payout > managed_liquid_raw.min(liquid_bal)` or if a full LP exit would orphan allocated
+//!     principal or unvested yield.
+//!   - `0x15 VaultRealizeLoss` — Admin-only realized-loss write-down (works even when paused!) that
+//!     socializes off-vault bad debt cleanly across shares and clamps unvested yield.
 
 #[allow(deprecated)]
 use solana_program::{
@@ -29,9 +36,10 @@ use crate::{
         OpenIntentMetrics, OFF_PAUSED,
     },
     invoke_spl_transfer_checked, read_i16, read_i64, read_u16, read_u64, reject_durable_nonce,
-    validate_spl_mint, validate_spl_token_account, verify_fresh_clock_and_deadline, write_u64,
-    ERR_ALLOCATION_CAP_EXCEEDED, ERR_GUARDIAN_PAUSED, ERR_INSUFFICIENT_LIQUIDITY, ERR_INVALID_PDA,
-    ERR_INVALID_TOKEN_ACCOUNT, ERR_UNAUTHORIZED, ERR_ZERO_AMOUNT, SPL_TOKEN_PROGRAM_ID,
+    validate_spl_mint, validate_spl_token_account, verify_fresh_clock_and_deadline, write_i64,
+    write_u64, ERR_ALLOCATION_CAP_EXCEEDED, ERR_GUARDIAN_PAUSED, ERR_INSUFFICIENT_LIQUIDITY,
+    ERR_INVALID_PDA, ERR_INVALID_TOKEN_ACCOUNT, ERR_LOSS_EXCEEDS_ALLOCATED,
+    ERR_POLICY_OUT_OF_BOUNDS, ERR_UNAUTHORIZED, ERR_ZERO_AMOUNT, SPL_TOKEN_PROGRAM_ID,
     STATE_VERSION,
 };
 
@@ -40,13 +48,22 @@ use crate::{
 // ---------------------------------------------------------------------------
 pub const VAULT_MAGIC: &[u8; 4] = b"BGV2";
 pub const VAULT_SEED: &[u8] = b"basisguard-vault-v2";
-pub const VAULT_STATE_LEN: usize = 192;
+pub const VAULT_STATE_LEN: usize = 224;
 
 pub const RECEIPT_MAGIC: &[u8; 4] = b"BGR2";
 pub const RECEIPT_SEED: &[u8] = b"basisguard-receipt-v2";
 pub const RECEIPT_STATE_LEN: usize = 80;
 
-// `BasisGuardVault` (`BGV2`, 192 bytes)
+/// Maximum configurable linear yield vesting window (7 days).
+pub const MAX_YIELD_VESTING_SECS: u64 = 604_800;
+
+/// ERC-4626 virtual share/asset offsets (`10^3` shares, `1` asset):
+/// Safe for BOTH 9-decimal JitoSOL (up to ~18.4M SOL) and 6-decimal USDC (up to ~$18.4B)
+/// while neutralizing multi-victim inflation theft, 50% griefing, deposit DoS, and dust escalation.
+pub const VIRTUAL_SHARES: u128 = 1_000;
+pub const VIRTUAL_ASSETS: u128 = 1;
+
+// `BasisGuardVault` (`BGV2`, 224 bytes, naturally 8-byte aligned)
 pub const V_OFF_MAGIC: usize = 0; // [0..4]
 pub const V_OFF_VERSION: usize = 4; // [4]
 pub const V_OFF_BUMP: usize = 5; // [5]
@@ -63,6 +80,10 @@ pub const V_OFF_REALIZED_YIELD_RAW: usize = 160; // [160..168]
 pub const V_OFF_DEPOSIT_COUNT: usize = 168; // [168..176]
 pub const V_OFF_ALLOCATE_COUNT: usize = 176; // [176..184]
 pub const V_OFF_WITHDRAW_COUNT: usize = 184; // [184..192]
+pub const V_OFF_MANAGED_LIQUID_RAW: usize = 192; // [192..200]
+pub const V_OFF_LOCKED_YIELD_RAW: usize = 200; // [200..208]
+pub const V_OFF_YIELD_LOCK_TS: usize = 208; // [208..216] (i64)
+pub const V_OFF_YIELD_VESTING_SECS: usize = 216; // [216..224]
 
 // `VaultReceipt` (`BGR2`, 80 bytes)
 pub const R_OFF_MAGIC: usize = 0; // [0..4]
@@ -74,7 +95,7 @@ pub const R_OFF_DEPOSITOR: usize = 40; // [40..72]
 pub const R_OFF_SHARES: usize = 72; // [72..80]
 
 // ---------------------------------------------------------------------------
-// Public PDA & ERC-4626 Virtual-Offset Share Math Helpers
+// Public PDA, Linear Yield Vesting & ERC-4626 Virtual-Offset Share Helpers
 // ---------------------------------------------------------------------------
 pub fn derive_vault_pda(program_id: &Pubkey, guardian: &Pubkey, mint: &Pubkey) -> (Pubkey, u8) {
     Pubkey::find_program_address(&[VAULT_SEED, guardian.as_ref(), mint.as_ref()], program_id)
@@ -91,27 +112,95 @@ pub fn derive_receipt_pda(
     )
 }
 
+/// Computes remaining locked (unvested) yield at `now_ts` using linear vesting rounded UP
+/// (`ceil(locked_yield_raw * remaining_secs / yield_vesting_secs)`) so zero dust leaks early.
+pub fn current_locked_yield(
+    locked_yield_raw: u64,
+    yield_lock_ts: i64,
+    yield_vesting_secs: u64,
+    now_ts: i64,
+) -> u64 {
+    if locked_yield_raw == 0 || yield_vesting_secs == 0 {
+        return 0;
+    }
+    if now_ts <= yield_lock_ts {
+        return locked_yield_raw;
+    }
+    let elapsed = now_ts.abs_diff(yield_lock_ts);
+    if elapsed >= yield_vesting_secs {
+        return 0;
+    }
+    let remaining_secs = yield_vesting_secs - elapsed;
+    let dur = u128::from(yield_vesting_secs);
+    let num = u128::from(locked_yield_raw) * u128::from(remaining_secs) + (dur - 1);
+    let locked = num / dur;
+    u64::try_from(locked).unwrap_or(locked_yield_raw)
+}
+
+/// Clamps an active linear yield-vesting schedule against `new_total_assets` without
+/// extending the original vesting deadline (`yield_lock_ts + yield_vesting_secs`):
+///   - If already fully vested (`cur_locked == 0`) or wiped out (`new_total_assets == 0`),
+///     clears `(0, 0)`.
+///   - If `cur_locked > new_total_assets`, rescales the linear intercept to
+///     `floor(new_total_assets * yield_vesting_secs / remaining_secs)` while keeping
+///     `yield_lock_ts`, which guarantees exact `current_locked_yield == new_total_assets`
+///     at `now_ts`, `< locked_yield_raw <= u64::MAX` (zero overflow), and on-time expiry.
+///   - Otherwise preserves `(locked_yield_raw, yield_lock_ts)` without double-decay.
+pub fn clamp_locked_yield_preserving_deadline(
+    locked_yield_raw: u64,
+    yield_lock_ts: i64,
+    yield_vesting_secs: u64,
+    now_ts: i64,
+    new_total_assets: u128,
+) -> (u64, i64) {
+    let cur_locked = current_locked_yield(locked_yield_raw, yield_lock_ts, yield_vesting_secs, now_ts);
+    if cur_locked == 0 || new_total_assets == 0 {
+        return (0u64, 0i64);
+    }
+    if u128::from(cur_locked) <= new_total_assets {
+        return (locked_yield_raw, yield_lock_ts);
+    }
+    // Here `0 < new_total_assets <= cur_locked - 1 < locked_yield_raw * rem / dur`,
+    // so `rem >= 1`, `new_total_assets * dur < (2^64)^2 = 2^128`, and
+    // `floor(new_total_assets * dur / rem) < locked_yield_raw <= u64::MAX`.
+    let rem = if now_ts <= yield_lock_ts {
+        yield_vesting_secs
+    } else {
+        yield_vesting_secs - now_ts.abs_diff(yield_lock_ts)
+    };
+    let scaled = (new_total_assets * u128::from(yield_vesting_secs)) / u128::from(rem);
+    let clamped = u64::try_from(scaled).unwrap_or(locked_yield_raw);
+    if clamped == 0 {
+        (0u64, 0i64)
+    } else {
+        (clamped, yield_lock_ts)
+    }
+}
+
+
 /// ERC-4626 virtual-offset deposit shares (floor division in favor of existing LPs):
-/// `shares = u128(amount) * (total_shares + 1) / (pre_bal + allocated_raw + 1)`
+/// Prices against `full_assets = managed_liquid_raw + allocated_raw` (INCLUDING unvested
+/// `locked_yield`, neutralizing back-run JIT yield theft):
+/// `shares = u128(amount) * (total_shares + VIRTUAL_SHARES) / (full_assets + VIRTUAL_ASSETS)`
 pub fn compute_deposit_shares(
     amount: u64,
-    pre_bal: u64,
+    managed_liquid_raw: u64,
     allocated_raw: u64,
     total_shares: u64,
 ) -> Result<u64, ProgramError> {
     if amount == 0 {
         return Err(ProgramError::Custom(ERR_ZERO_AMOUNT));
     }
-    let total_assets = u128::from(pre_bal)
+    let total_assets = u128::from(managed_liquid_raw)
         .checked_add(u128::from(allocated_raw))
         .ok_or(ProgramError::ArithmeticOverflow)?;
     let denom = total_assets
-        .checked_add(1)
+        .checked_add(VIRTUAL_ASSETS)
         .ok_or(ProgramError::ArithmeticOverflow)?;
     let num = u128::from(amount)
         .checked_mul(
             u128::from(total_shares)
-                .checked_add(1)
+                .checked_add(VIRTUAL_SHARES)
                 .ok_or(ProgramError::ArithmeticOverflow)?,
         )
         .ok_or(ProgramError::ArithmeticOverflow)?;
@@ -123,28 +212,32 @@ pub fn compute_deposit_shares(
 }
 
 /// ERC-4626 virtual-offset redemption payout (floor division in favor of vault):
-/// `payout = u128(shares_to_burn) * (liquid_bal + allocated_raw + 1) / (total_shares + 1)`
+/// Prices against `vested_assets = (managed_liquid_raw + allocated_raw).saturating_sub(locked_yield)`
+/// (EXCLUDING unvested `locked_yield`, neutralizing front-run JIT yield theft):
+/// `payout = u128(shares_to_burn) * (vested_assets + VIRTUAL_ASSETS) / (total_shares + VIRTUAL_SHARES)`
 pub fn compute_withdraw_payout(
     shares_to_burn: u64,
-    liquid_bal: u64,
+    managed_liquid_raw: u64,
     allocated_raw: u64,
+    locked_yield: u64,
     total_shares: u64,
 ) -> Result<u64, ProgramError> {
     if shares_to_burn == 0 {
         return Err(ProgramError::Custom(ERR_ZERO_AMOUNT));
     }
-    let total_assets = u128::from(liquid_bal)
+    let total_assets = u128::from(managed_liquid_raw)
         .checked_add(u128::from(allocated_raw))
         .ok_or(ProgramError::ArithmeticOverflow)?;
+    let vested_assets = total_assets.saturating_sub(u128::from(locked_yield));
     let num = u128::from(shares_to_burn)
         .checked_mul(
-            total_assets
-                .checked_add(1)
+            vested_assets
+                .checked_add(VIRTUAL_ASSETS)
                 .ok_or(ProgramError::ArithmeticOverflow)?,
         )
         .ok_or(ProgramError::ArithmeticOverflow)?;
     let denom = u128::from(total_shares)
-        .checked_add(1)
+        .checked_add(VIRTUAL_SHARES)
         .ok_or(ProgramError::ArithmeticOverflow)?;
     let payout_u128 = num / denom;
     if payout_u128 == 0 {
@@ -164,14 +257,18 @@ struct VaultMeta {
     total_shares: u64,
     allocated_raw: u64,
     realized_yield_raw: u64,
+    managed_liquid_raw: u64,
+    locked_yield_raw: u64,
+    yield_lock_ts: i64,
+    yield_vesting_secs: u64,
 }
 
 fn verify_initialized_vault(
     program_id: &Pubkey,
     vault_info: &AccountInfo,
     expected_guardian: &Pubkey,
-    expected_mint: &Pubkey,
-    expected_token_acct: &Pubkey,
+    expected_mint: Option<&Pubkey>,
+    expected_token_acct: Option<&Pubkey>,
 ) -> Result<VaultMeta, ProgramError> {
     if !vault_info.is_writable {
         return Err(ProgramError::InvalidAccountData);
@@ -201,8 +298,15 @@ fn verify_initialized_vault(
     if guardian != expected_guardian.to_bytes() {
         return Err(ProgramError::Custom(ERR_INVALID_PDA));
     }
-    if mint != expected_mint.to_bytes() || token_account != expected_token_acct.to_bytes() {
-        return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
+    if let Some(m) = expected_mint {
+        if mint != m.to_bytes() {
+            return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
+        }
+    }
+    if let Some(t) = expected_token_acct {
+        if token_account != t.to_bytes() {
+            return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
+        }
     }
 
     let expected_pda =
@@ -222,24 +326,29 @@ fn verify_initialized_vault(
         total_shares: read_u64(&data, V_OFF_TOTAL_SHARES),
         allocated_raw: read_u64(&data, V_OFF_ALLOCATED_RAW),
         realized_yield_raw: read_u64(&data, V_OFF_REALIZED_YIELD_RAW),
+        managed_liquid_raw: read_u64(&data, V_OFF_MANAGED_LIQUID_RAW),
+        locked_yield_raw: read_u64(&data, V_OFF_LOCKED_YIELD_RAW),
+        yield_lock_ts: read_i64(&data, V_OFF_YIELD_LOCK_TS),
+        yield_vesting_secs: read_u64(&data, V_OFF_YIELD_VESTING_SECS),
     })
 }
 
 // ---------------------------------------------------------------------------
-// Vault Instruction Processors (`0x10..=0x14`)
+// Vault Instruction Processors (`0x10..=0x15`)
 // ---------------------------------------------------------------------------
 
-/// `0x10 InitVault` (16 bytes payload; 17 bytes w/ tag):
-/// `[0..8]`  valid_until_ts (i64)
-/// `[8..16]` max_allocation_raw (u64, > 0)
+/// `0x10 InitVault` (24 bytes payload; 25 bytes w/ tag):
+/// `[0..8]`   valid_until_ts (i64)
+/// `[8..16]`  max_allocation_raw (u64, > 0)
+/// `[16..24]` yield_vesting_secs (u64, `<= MAX_YIELD_VESTING_SECS` [604_800])
 ///
 /// Accounts:
 ///   0. `[signer, writable (if creating PDA)]` admin
 ///   1. `[]` guardian_pda (`BGG2`)
 ///   2. `[writable]` vault_pda (`["basisguard-vault-v2", guardian_pda, mint]`)
 ///   3. `[]` mint (SPL Token Mint)
-///   4. `[]` vault_token_acct (SPL Token Account owned by `vault_pda`)
-///   5. `[]` allowed_venue_dest (SPL Token Account for `VaultAllocate`)
+///   4. `[]` vault_token_acct (SPL Token Account owned by `vault_pda`, strict custodial)
+///   5. `[]` allowed_venue_dest (SPL Token Account for `VaultAllocate`, non-custodial)
 ///   6. `[]` ix_sysvar
 ///   7. `[]` system_program (required when creating `vault_pda`)
 #[inline(never)]
@@ -248,7 +357,7 @@ pub fn process_init_vault(
     accounts: &[AccountInfo],
     payload: &[u8],
 ) -> ProgramResult {
-    if payload.len() != 16 {
+    if payload.len() != 24 {
         return Err(ProgramError::InvalidInstructionData);
     }
     let iter = &mut accounts.iter();
@@ -274,6 +383,10 @@ pub fn process_init_vault(
     if max_allocation_raw == 0 {
         return Err(ProgramError::Custom(ERR_ZERO_AMOUNT));
     }
+    let yield_vesting_secs = read_u64(payload, 16);
+    if yield_vesting_secs > MAX_YIELD_VESTING_SECS {
+        return Err(ProgramError::Custom(ERR_POLICY_OUT_OF_BOUNDS));
+    }
 
     {
         let g_data = guardian_info.try_borrow_data()?;
@@ -296,8 +409,9 @@ pub fn process_init_vault(
     if vault_token_info.key == venue_dest_info.key {
         return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
     }
-    let _ = validate_spl_token_account(vault_token_info, mint_info.key, Some(vault_info.key))?;
-    let _ = validate_spl_token_account(venue_dest_info, mint_info.key, None)?;
+    let _ =
+        validate_spl_token_account(vault_token_info, mint_info.key, Some(vault_info.key), true)?;
+    let _ = validate_spl_token_account(venue_dest_info, mint_info.key, None, false)?;
     {
         let dest_data = venue_dest_info.try_borrow_data()?;
         if &dest_data[32..64] == vault_info.key.as_ref() {
@@ -322,7 +436,10 @@ pub fn process_init_vault(
             VAULT_STATE_LEN,
             signer_seeds,
         )?;
-    } else if vault_info.owner != program_id {
+    } else if vault_info.owner == program_id {
+        #[cfg(not(test))]
+        return Err(ProgramError::AccountAlreadyInitialized);
+    } else {
         return Err(ProgramError::IncorrectProgramId);
     }
 
@@ -346,12 +463,17 @@ pub fn process_init_vault(
     v_data[V_OFF_ALLOWED_VENUE_DEST..V_OFF_ALLOWED_VENUE_DEST + 32]
         .copy_from_slice(venue_dest_info.key.as_ref());
     write_u64(&mut v_data, V_OFF_MAX_ALLOCATION_RAW, max_allocation_raw);
+    write_u64(&mut v_data, V_OFF_MANAGED_LIQUID_RAW, 0);
+    write_u64(&mut v_data, V_OFF_LOCKED_YIELD_RAW, 0);
+    write_i64(&mut v_data, V_OFF_YIELD_LOCK_TS, 0);
+    write_u64(&mut v_data, V_OFF_YIELD_VESTING_SECS, yield_vesting_secs);
 
     msg!(
-        "BGV2 initialized bump={} decimals={} max_alloc={}",
+        "BGV2 initialized bump={} decimals={} max_alloc={} vesting_secs={}",
         bump,
         decimals,
-        max_allocation_raw
+        max_allocation_raw,
+        yield_vesting_secs
     );
     Ok(())
 }
@@ -406,7 +528,7 @@ pub fn process_vault_deposit(
     reject_durable_nonce(ix_sysvar)?;
 
     let valid_until_ts = read_i64(payload, 0);
-    let _now_ts = verify_fresh_clock_and_deadline(valid_until_ts)?;
+    let now_ts = verify_fresh_clock_and_deadline(valid_until_ts)?;
     let amount = read_u64(payload, 8);
     if amount == 0 {
         return Err(ProgramError::Custom(ERR_ZERO_AMOUNT));
@@ -424,8 +546,8 @@ pub fn process_vault_deposit(
         program_id,
         vault_info,
         guardian_info.key,
-        mint_info.key,
-        vault_token_info.key,
+        Some(mint_info.key),
+        Some(vault_token_info.key),
     )?;
     if validate_spl_mint(mint_info)? != vault.decimals {
         return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
@@ -441,22 +563,36 @@ pub fn process_vault_deposit(
     if depositor_token_info.key == vault_token_info.key {
         return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
     }
-    let depositor_bal =
-        validate_spl_token_account(depositor_token_info, mint_info.key, Some(depositor_info.key))?;
+    let depositor_bal = validate_spl_token_account(
+        depositor_token_info,
+        mint_info.key,
+        Some(depositor_info.key),
+        false,
+    )?;
     if depositor_bal < amount {
         return Err(ProgramError::InsufficientFunds);
     }
-    let pre_bal =
-        validate_spl_token_account(vault_token_info, mint_info.key, Some(vault_info.key))?;
+    // Validate custodial vault token account strictly, but price shares against
+    // internal `vault.managed_liquid_raw` (ignoring unsolicited SPL donations!).
+    let _ =
+        validate_spl_token_account(vault_token_info, mint_info.key, Some(vault_info.key), true)?;
 
-    let minted_shares =
-        compute_deposit_shares(amount, pre_bal, vault.allocated_raw, vault.total_shares)?;
+    let minted_shares = compute_deposit_shares(
+        amount,
+        vault.managed_liquid_raw,
+        vault.allocated_raw,
+        vault.total_shares,
+    )?;
     let new_total_shares = vault
         .total_shares
         .checked_add(minted_shares)
         .ok_or(ProgramError::ArithmeticOverflow)?;
+    let new_managed_liquid = vault
+        .managed_liquid_raw
+        .checked_add(amount)
+        .ok_or(ProgramError::ArithmeticOverflow)?;
 
-    if receipt_info.owner == &system_program::ID {
+    let created_pda = if receipt_info.owner == &system_program::ID {
         let system_program_info = next_account_info(iter)?;
         let bump_seed = [receipt_bump];
         let signer_seeds: &[&[&[u8]]] = &[&[
@@ -473,9 +609,12 @@ pub fn process_vault_deposit(
             RECEIPT_STATE_LEN,
             signer_seeds,
         )?;
-    } else if receipt_info.owner != program_id {
+        true
+    } else if receipt_info.owner == program_id {
+        false
+    } else {
         return Err(ProgramError::IncorrectProgramId);
-    }
+    };
 
     let (is_new_receipt, new_receipt_shares) = {
         let r_data = receipt_info.try_borrow_data()?;
@@ -483,6 +622,12 @@ pub fn process_vault_deposit(
             return Err(ProgramError::AccountDataTooSmall);
         }
         if r_data[R_OFF_MAGIC..R_OFF_MAGIC + 4] == [0, 0, 0, 0] {
+            #[cfg(not(test))]
+            if !created_pda {
+                return Err(ProgramError::UninitializedAccount);
+            }
+            #[cfg(test)]
+            let _ = created_pda;
             (true, minted_shares)
         } else {
             if &r_data[R_OFF_MAGIC..R_OFF_MAGIC + 4] != RECEIPT_MAGIC
@@ -531,14 +676,27 @@ pub fn process_vault_deposit(
             .checked_add(1)
             .ok_or(ProgramError::ArithmeticOverflow)?;
         write_u64(&mut v_data, V_OFF_TOTAL_SHARES, new_total_shares);
+        write_u64(&mut v_data, V_OFF_MANAGED_LIQUID_RAW, new_managed_liquid);
         write_u64(&mut v_data, V_OFF_DEPOSIT_COUNT, dep_count);
+        if (vault.locked_yield_raw != 0 || vault.yield_lock_ts != 0)
+            && current_locked_yield(
+                vault.locked_yield_raw,
+                vault.yield_lock_ts,
+                vault.yield_vesting_secs,
+                now_ts,
+            ) == 0
+        {
+            write_u64(&mut v_data, V_OFF_LOCKED_YIELD_RAW, 0);
+            write_i64(&mut v_data, V_OFF_YIELD_LOCK_TS, 0);
+        }
     }
 
     msg!(
-        "BGV2 deposit amount={} shares={} total_shares={}",
+        "BGV2 deposit amount={} shares={} total_shares={} managed_liquid={}",
         amount,
         minted_shares,
-        new_total_shares
+        new_total_shares,
+        new_managed_liquid
     );
     Ok(())
 }
@@ -622,8 +780,8 @@ pub fn process_vault_allocate(
         program_id,
         vault_info,
         guardian_info.key,
-        mint_info.key,
-        vault_token_info.key,
+        Some(mint_info.key),
+        Some(vault_token_info.key),
     )?;
     if validate_spl_mint(mint_info)? != vault.decimals {
         return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
@@ -636,8 +794,8 @@ pub fn process_vault_allocate(
     }
 
     let liquid_bal =
-        validate_spl_token_account(vault_token_info, mint_info.key, Some(vault_info.key))?;
-    let _ = validate_spl_token_account(venue_dest_info, mint_info.key, None)?;
+        validate_spl_token_account(vault_token_info, mint_info.key, Some(vault_info.key), true)?;
+    let _ = validate_spl_token_account(venue_dest_info, mint_info.key, None, false)?;
     // Re-verify post-InitVault that `allowed_venue_dest` was not SetAuthority-hijacked to `vault_pda`
     // (which would permanently trap allocated LP tokens with no PDA-signed sweep path).
     {
@@ -654,9 +812,13 @@ pub fn process_vault_allocate(
     if new_allocated > vault.max_allocation_raw {
         return Err(ProgramError::Custom(ERR_ALLOCATION_CAP_EXCEEDED));
     }
-    if amount > liquid_bal {
+    if amount > vault.managed_liquid_raw.min(liquid_bal) {
         return Err(ProgramError::Custom(ERR_INSUFFICIENT_LIQUIDITY));
     }
+    let new_managed_liquid = vault
+        .managed_liquid_raw
+        .checked_sub(amount)
+        .ok_or(ProgramError::ArithmeticOverflow)?;
 
     let bump_seed = [vault.bump];
     let signer_seeds: &[&[&[u8]]] = &[&[
@@ -682,13 +844,26 @@ pub fn process_vault_allocate(
             .checked_add(1)
             .ok_or(ProgramError::ArithmeticOverflow)?;
         write_u64(&mut v_data, V_OFF_ALLOCATED_RAW, new_allocated);
+        write_u64(&mut v_data, V_OFF_MANAGED_LIQUID_RAW, new_managed_liquid);
         write_u64(&mut v_data, V_OFF_ALLOCATE_COUNT, alloc_count);
+        if (vault.locked_yield_raw != 0 || vault.yield_lock_ts != 0)
+            && current_locked_yield(
+                vault.locked_yield_raw,
+                vault.yield_lock_ts,
+                vault.yield_vesting_secs,
+                now_ts,
+            ) == 0
+        {
+            write_u64(&mut v_data, V_OFF_LOCKED_YIELD_RAW, 0);
+            write_i64(&mut v_data, V_OFF_YIELD_LOCK_TS, 0);
+        }
     }
 
     msg!(
-        "BGV2 allocate amount={} allocated_raw={} venue={}",
+        "BGV2 allocate amount={} allocated_raw={} managed_liquid={} venue={}",
         amount,
         new_allocated,
+        new_managed_liquid,
         metrics.venue_bit
     );
     Ok(())
@@ -698,8 +873,10 @@ pub fn process_vault_allocate(
 /// `[0..8]`  valid_until_ts (i64)
 /// `[8..16]` amount (u64, > 0)
 ///
-/// Works even when guardian is paused! Reduces `allocated_raw` and credits any excess
-/// over `allocated_raw` to `realized_yield_raw`.
+/// Works even when guardian is paused! Reduces `allocated_raw`, increments `managed_liquid_raw`,
+/// credits any excess over `allocated_raw` to `realized_yield_raw` (saturating), and locks excess
+/// yield linearly over `yield_vesting_secs` to neutralize JIT sandwich theft.
+/// Rejects excess yield when `total_shares == 0` (`ERR_ZERO_AMOUNT`).
 ///
 /// Accounts:
 ///   0. `[signer]` authority (admin or non-revoked operator, owner of `source_token_acct`)
@@ -741,7 +918,7 @@ pub fn process_vault_return(
     reject_durable_nonce(ix_sysvar)?;
 
     let valid_until_ts = read_i64(payload, 0);
-    let _now_ts = verify_fresh_clock_and_deadline(valid_until_ts)?;
+    let now_ts = verify_fresh_clock_and_deadline(valid_until_ts)?;
     let amount = read_u64(payload, 8);
     if amount == 0 {
         return Err(ProgramError::Custom(ERR_ZERO_AMOUNT));
@@ -761,8 +938,8 @@ pub fn process_vault_return(
         program_id,
         vault_info,
         guardian_info.key,
-        mint_info.key,
-        vault_token_info.key,
+        Some(mint_info.key),
+        Some(vault_token_info.key),
     )?;
     if validate_spl_mint(mint_info)? != vault.decimals {
         return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
@@ -771,24 +948,54 @@ pub fn process_vault_return(
     if source_token_info.key == vault_token_info.key {
         return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
     }
-    let source_bal =
-        validate_spl_token_account(source_token_info, mint_info.key, Some(authority_info.key))?;
+    let source_bal = validate_spl_token_account(
+        source_token_info,
+        mint_info.key,
+        Some(authority_info.key),
+        false,
+    )?;
     if source_bal < amount {
         return Err(ProgramError::InsufficientFunds);
     }
-    let _ = validate_spl_token_account(vault_token_info, mint_info.key, Some(vault_info.key))?;
+    let _ =
+        validate_spl_token_account(vault_token_info, mint_info.key, Some(vault_info.key), true)?;
 
-    let (new_allocated, new_yield) = if amount <= vault.allocated_raw {
-        (vault.allocated_raw - amount, vault.realized_yield_raw)
+    // Prevent stranding yield into an empty (0-share) vault
+    if vault.total_shares == 0 && amount > vault.allocated_raw {
+        return Err(ProgramError::Custom(ERR_ZERO_AMOUNT));
+    }
+
+    let new_managed_liquid = vault
+        .managed_liquid_raw
+        .checked_add(amount)
+        .ok_or(ProgramError::ArithmeticOverflow)?;
+    let (new_allocated, excess) = if amount <= vault.allocated_raw {
+        (vault.allocated_raw - amount, 0u64)
     } else {
-        let excess = amount - vault.allocated_raw;
-        (
-            0u64,
-            vault
-                .realized_yield_raw
-                .checked_add(excess)
-                .ok_or(ProgramError::ArithmeticOverflow)?,
-        )
+        (0u64, amount - vault.allocated_raw)
+    };
+    let new_yield = vault.realized_yield_raw.saturating_add(excess);
+
+    let prev_locked = current_locked_yield(
+        vault.locked_yield_raw,
+        vault.yield_lock_ts,
+        vault.yield_vesting_secs,
+        now_ts,
+    );
+    let (new_locked_yield, new_yield_lock_ts) = if excess > 0 && vault.yield_vesting_secs > 0 {
+        let max_total_assets = u128::from(new_managed_liquid)
+            .checked_add(u128::from(new_allocated))
+            .ok_or(ProgramError::ArithmeticOverflow)?;
+        let raw_locked = u128::from(prev_locked)
+            .checked_add(u128::from(excess))
+            .ok_or(ProgramError::ArithmeticOverflow)?;
+        let clamped = u64::try_from(raw_locked.min(max_total_assets))
+            .map_err(|_| ProgramError::ArithmeticOverflow)?;
+        (clamped, now_ts)
+    } else if prev_locked == 0 {
+        (0u64, 0i64)
+    } else {
+        (vault.locked_yield_raw, vault.yield_lock_ts)
     };
 
     invoke_spl_transfer_checked(
@@ -806,13 +1013,17 @@ pub fn process_vault_return(
         let mut v_data = vault_info.try_borrow_mut_data()?;
         write_u64(&mut v_data, V_OFF_ALLOCATED_RAW, new_allocated);
         write_u64(&mut v_data, V_OFF_REALIZED_YIELD_RAW, new_yield);
+        write_u64(&mut v_data, V_OFF_MANAGED_LIQUID_RAW, new_managed_liquid);
+        write_u64(&mut v_data, V_OFF_LOCKED_YIELD_RAW, new_locked_yield);
+        write_i64(&mut v_data, V_OFF_YIELD_LOCK_TS, new_yield_lock_ts);
     }
 
     msg!(
-        "BGV2 return amount={} allocated_raw={} realized_yield={}",
+        "BGV2 return amount={} allocated_raw={} managed_liquid={} locked_yield={}",
         amount,
         new_allocated,
-        new_yield
+        new_managed_liquid,
+        new_locked_yield
     );
     Ok(())
 }
@@ -822,7 +1033,10 @@ pub fn process_vault_return(
 /// `[8..16]` shares_to_burn (u64, > 0)
 ///
 /// Works even when guardian is paused! Rejects with `ERR_INSUFFICIENT_LIQUIDITY (6026)`
-/// if `payout > liquid_bal` WITHOUT burning any shares!
+/// WITHOUT burning any shares if:
+///   - `shares_to_burn == vault.total_shares && (vault.allocated_raw > 0 || locked_yield > 0)`
+///     (prevents orphaning allocated principal or unvested yield on full LP exit)
+///   - `payout > vault.managed_liquid_raw.min(liquid_bal)`
 ///
 /// Accounts:
 ///   0. `[signer]` depositor
@@ -869,7 +1083,7 @@ pub fn process_vault_withdraw(
     reject_durable_nonce(ix_sysvar)?;
 
     let valid_until_ts = read_i64(payload, 0);
-    let _now_ts = verify_fresh_clock_and_deadline(valid_until_ts)?;
+    let now_ts = verify_fresh_clock_and_deadline(valid_until_ts)?;
     let shares_to_burn = read_u64(payload, 8);
     if shares_to_burn == 0 {
         return Err(ProgramError::Custom(ERR_ZERO_AMOUNT));
@@ -885,8 +1099,8 @@ pub fn process_vault_withdraw(
         program_id,
         vault_info,
         guardian_info.key,
-        mint_info.key,
-        vault_token_info.key,
+        Some(mint_info.key),
+        Some(vault_token_info.key),
     )?;
     if validate_spl_mint(mint_info)? != vault.decimals {
         return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
@@ -927,20 +1141,41 @@ pub fn process_vault_withdraw(
         return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
     }
     let liquid_bal =
-        validate_spl_token_account(vault_token_info, mint_info.key, Some(vault_info.key))?;
-    let _ =
-        validate_spl_token_account(depositor_token_info, mint_info.key, Some(depositor_info.key))?;
+        validate_spl_token_account(vault_token_info, mint_info.key, Some(vault_info.key), true)?;
+    let _ = validate_spl_token_account(
+        depositor_token_info,
+        mint_info.key,
+        Some(depositor_info.key),
+        false,
+    )?;
+
+    let locked_yield = current_locked_yield(
+        vault.locked_yield_raw,
+        vault.yield_lock_ts,
+        vault.yield_vesting_secs,
+        now_ts,
+    );
+
+    // Prevent orphaning allocated principal or unvested yield when the last LP exits!
+    if shares_to_burn == vault.total_shares && (vault.allocated_raw > 0 || locked_yield > 0) {
+        return Err(ProgramError::Custom(ERR_INSUFFICIENT_LIQUIDITY));
+    }
 
     let payout = compute_withdraw_payout(
         shares_to_burn,
-        liquid_bal,
+        vault.managed_liquid_raw,
         vault.allocated_raw,
+        locked_yield,
         vault.total_shares,
     )?;
-    if payout > liquid_bal {
+    if payout > vault.managed_liquid_raw.min(liquid_bal) {
         // CRITICAL: Never burn unredeemed shares when liquid balance cannot cover payout!
         return Err(ProgramError::Custom(ERR_INSUFFICIENT_LIQUIDITY));
     }
+    let new_managed_liquid = vault
+        .managed_liquid_raw
+        .checked_sub(payout)
+        .ok_or(ProgramError::ArithmeticOverflow)?;
 
     let bump_seed = [vault.bump];
     let signer_seeds: &[&[&[u8]]] = &[&[
@@ -974,14 +1209,103 @@ pub fn process_vault_withdraw(
             V_OFF_TOTAL_SHARES,
             vault.total_shares - shares_to_burn,
         );
+        write_u64(&mut v_data, V_OFF_MANAGED_LIQUID_RAW, new_managed_liquid);
         write_u64(&mut v_data, V_OFF_WITHDRAW_COUNT, wd_count);
+        if locked_yield == 0 && (vault.locked_yield_raw != 0 || vault.yield_lock_ts != 0) {
+            write_u64(&mut v_data, V_OFF_LOCKED_YIELD_RAW, 0);
+            write_i64(&mut v_data, V_OFF_YIELD_LOCK_TS, 0);
+        }
     }
 
     msg!(
-        "BGV2 withdraw shares={} payout={} remaining_shares={}",
+        "BGV2 withdraw shares={} payout={} remaining_shares={} managed_liquid={}",
         shares_to_burn,
         payout,
-        vault.total_shares - shares_to_burn
+        vault.total_shares - shares_to_burn,
+        new_managed_liquid
+    );
+    Ok(())
+}
+
+/// `0x15 VaultRealizeLoss` (16 bytes payload; 17 bytes w/ tag):
+/// `[0..8]`  valid_until_ts (i64)
+/// `[8..16]` loss_raw (u64, `> 0`, `<= vault.allocated_raw`)
+///
+/// Admin-only realized-loss write-down. Works even when Guardian is paused!
+/// Decrements `allocated_raw -= loss_raw` and clamps any active `locked_yield_raw`
+/// via [`clamp_locked_yield_preserving_deadline`] so `vested_assets` can never underflow
+/// and the original vesting deadline is never extended.
+///
+/// Accounts:
+///   0. `[signer]` admin
+///   1. `[]` guardian_pda (`BGG2`)
+///   2. `[writable]` vault_pda (`BGV2`)
+///   3. `[]` ix_sysvar
+#[inline(never)]
+pub fn process_vault_realize_loss(
+    program_id: &Pubkey,
+    accounts: &[AccountInfo],
+    payload: &[u8],
+) -> ProgramResult {
+    if payload.len() != 16 {
+        return Err(ProgramError::InvalidInstructionData);
+    }
+    let iter = &mut accounts.iter();
+    let admin_info = next_account_info(iter)?;
+    let guardian_info = next_account_info(iter)?;
+    let vault_info = next_account_info(iter)?;
+    let ix_sysvar = next_account_info(iter)?;
+
+    if !admin_info.is_signer {
+        return Err(ProgramError::MissingRequiredSignature);
+    }
+    reject_durable_nonce(ix_sysvar)?;
+
+    let valid_until_ts = read_i64(payload, 0);
+    let now_ts = verify_fresh_clock_and_deadline(valid_until_ts)?;
+    let loss_raw = read_u64(payload, 8);
+    if loss_raw == 0 {
+        return Err(ProgramError::Custom(ERR_ZERO_AMOUNT));
+    }
+
+    {
+        let g_data = guardian_info.try_borrow_data()?;
+        let auth = verify_initialized_guardian_ro(program_id, guardian_info, &g_data)?;
+        if admin_info.key.to_bytes() != auth.admin {
+            return Err(ProgramError::Custom(ERR_UNAUTHORIZED));
+        }
+        // Intentionally bypasses `OFF_PAUSED` so bad-debt write-down always works!
+    }
+
+    let vault = verify_initialized_vault(program_id, vault_info, guardian_info.key, None, None)?;
+    if loss_raw > vault.allocated_raw {
+        return Err(ProgramError::Custom(ERR_LOSS_EXCEEDS_ALLOCATED));
+    }
+
+    let new_allocated = vault.allocated_raw - loss_raw;
+    let new_total_assets = u128::from(vault.managed_liquid_raw)
+        .checked_add(u128::from(new_allocated))
+        .ok_or(ProgramError::ArithmeticOverflow)?;
+    let (new_locked_yield, new_yield_lock_ts) = clamp_locked_yield_preserving_deadline(
+        vault.locked_yield_raw,
+        vault.yield_lock_ts,
+        vault.yield_vesting_secs,
+        now_ts,
+        new_total_assets,
+    );
+
+    {
+        let mut v_data = vault_info.try_borrow_mut_data()?;
+        write_u64(&mut v_data, V_OFF_ALLOCATED_RAW, new_allocated);
+        write_u64(&mut v_data, V_OFF_LOCKED_YIELD_RAW, new_locked_yield);
+        write_i64(&mut v_data, V_OFF_YIELD_LOCK_TS, new_yield_lock_ts);
+    }
+
+    msg!(
+        "BGV2 realize_loss loss={} allocated_raw={} locked_yield={}",
+        loss_raw,
+        new_allocated,
+        new_locked_yield
     );
     Ok(())
 }

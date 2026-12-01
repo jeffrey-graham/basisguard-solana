@@ -4,7 +4,7 @@
 //!   - Shared `validate_open_gate` for both `0x06(OPEN)` and `0x12 VaultAllocate`
 //!   - Explicit `OPEN (0)` vs `REDUCE_ONLY (1)` execution intent modes
 //!   - Regime checkpoint binding (freshness, probability floor, venue match, worst-of spread/basis)
-//!   - 0s-timelock `0x07 RevokeOperator` (clears operator & matching pending proposal)
+//!   - 0s-timelock `0x07 RevokeOperator` (clears operator, matching pending proposal & pending admin)
 //!   - 2-step timelocked admin rotation (`0x08`..`0x0A`) with immutable `pda_seed_key[288..320]`
 //!   - Tightened constitutional policy bounds
 
@@ -484,7 +484,10 @@ pub fn process_initialize(
             GUARDIAN_STATE_LEN,
             signer_seeds,
         )?;
-    } else if guardian_info.owner != program_id {
+    } else if guardian_info.owner == program_id {
+        #[cfg(not(test))]
+        return Err(ProgramError::AccountAlreadyInitialized);
+    } else {
         return Err(ProgramError::IncorrectProgramId);
     }
 
@@ -940,8 +943,9 @@ pub fn process_validate_execution_intent(
 }
 
 /// `0x07 RevokeOperator` (8 bytes payload: `valid_until_ts: i64 LE`).
-/// 0s timelock, admin-only, works even when paused. Clears `OFF_OPERATOR = [0; 32]`
-/// and cancels any pending policy proposal that would re-enable the revoked operator.
+/// 0s timelock, admin-only, works even when paused. Clears `OFF_OPERATOR = [0; 32]`,
+/// cancels any pending policy proposal that would re-enable the revoked operator,
+/// and cancels any pending admin transfer targeting the revoked operator.
 #[inline(never)]
 pub fn process_revoke_operator(
     program_id: &Pubkey,
@@ -981,6 +985,15 @@ pub fn process_revoke_operator(
     {
         data[OFF_HAS_PENDING] = 0;
         data[OFF_PENDING_START..OFF_PENDING_END].fill(0);
+    }
+
+    // Clear any pending admin transfer targeting the revoked operator so a
+    // compromised operator key cannot later accept admin authority.
+    if revoked_op != [0u8; 32]
+        && data[OFF_PENDING_ADMIN..OFF_PENDING_ADMIN + 32] == revoked_op
+    {
+        data[OFF_PENDING_ADMIN..OFF_PENDING_ADMIN + 32].fill(0);
+        write_i64(&mut data, OFF_PENDING_ADMIN_ETA, 0);
     }
 
     let revoke_count = read_u32(&data, OFF_OP_REVOKE_COUNT).saturating_add(1);

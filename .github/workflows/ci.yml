@@ -38,16 +38,16 @@ jobs:
         with:
           workspaces: programs/basisguard-guardian
       - name: Run native Rust security unit tests
-        run: cargo test --manifest-path programs/basisguard-guardian/Cargo.toml
+        run: cargo test --locked --manifest-path programs/basisguard-guardian/Cargo.toml
       - name: Install Anza / Agave SBF toolchain
         run: |
           sh -c "$(curl -sSfL https://release.anza.xyz/stable/install)"
           echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
       - name: Build Solana SBF binary (basisguard_guardian.so)
         run: |
-          rm -f programs/basisguard-guardian/Cargo.lock
           mkdir -p artifacts/deploy
-          cargo-build-sbf --manifest-path programs/basisguard-guardian/Cargo.toml --sbf-out-dir artifacts/deploy
+          cargo-build-sbf --manifest-path programs/basisguard-guardian/Cargo.toml --sbf-out-dir artifacts/deploy -- --locked
+          git diff --exit-code programs/basisguard-guardian/Cargo.lock
           ls -lh artifacts/deploy/basisguard_guardian.so
           sha256sum artifacts/deploy/basisguard_guardian.so | tee artifacts/deploy/basisguard_guardian.so.sha256
       - name: Upload compiled SBF binary & SHA-256 checksum artifact

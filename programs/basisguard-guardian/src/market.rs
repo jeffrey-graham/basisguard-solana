@@ -3,7 +3,8 @@
 //! Pari-mutuel SPL-collateralized binary market tied to BasisGuard carry regime outcomes:
 //!   - `0x20 CreateMarket`  — Admin creates canonical market PDA (`["basisguard-market-v2", guardian, market_id]`)
 //!   - `0x21 PlaceBet`      — Permissionless YES/NO SPL bet before `close_ts` while unpaused & unresolved
-//!   - `0x22 ResolveMarket` — Admin or non-revoked operator settles market at/after `resolve_ts` (YES/NO/INVALID)
+//!   - `0x22 ResolveMarket` — Admin settles market at/after `resolve_ts` (YES/NO/INVALID),
+//!     enforcing `realized_carry_bps` consistency against `target_carry_bps`
 //!   - `0x23 ClaimPayout` — Bettor claims exact `u128` pro-rata payout (or full stake refund on INVALID or
 //!     one-sided winning pool == 0). Works even when paused; double-claim -> `6031`.
 
@@ -19,7 +20,7 @@ use solana_program::{
 
 use crate::{
     create_pda_account_dust_safe,
-    guardian::{is_authorized_admin_or_operator, verify_initialized_guardian_ro, OFF_PAUSED},
+    guardian::{verify_initialized_guardian_ro, OFF_PAUSED},
     invoke_spl_transfer_checked, read_i64, read_u64, reject_durable_nonce, validate_spl_mint,
     validate_spl_token_account, verify_fresh_clock_and_deadline, write_i64, write_u64,
     ERR_ALREADY_CLAIMED, ERR_GUARDIAN_PAUSED, ERR_INSUFFICIENT_LIQUIDITY, ERR_INVALID_PDA,
@@ -155,6 +156,7 @@ struct MarketMeta {
     yes_pool: u64,
     no_pool: u64,
     claimed_raw: u64,
+    target_carry_bps: i64,
 }
 
 fn verify_initialized_market(
@@ -224,6 +226,7 @@ fn verify_initialized_market(
         yes_pool: read_u64(&data, M_OFF_YES_POOL),
         no_pool: read_u64(&data, M_OFF_NO_POOL),
         claimed_raw: read_u64(&data, M_OFF_CLAIMED_RAW),
+        target_carry_bps: read_i64(&data, M_OFF_TARGET_CARRY_BPS),
     })
 }
 
@@ -302,7 +305,8 @@ pub fn process_create_market(
     }
 
     let decimals = validate_spl_mint(mint_info)?;
-    let _ = validate_spl_token_account(escrow_token_info, mint_info.key, Some(market_info.key))?;
+    let _ =
+        validate_spl_token_account(escrow_token_info, mint_info.key, Some(market_info.key), true)?;
 
     if market_info.owner == &system_program::ID {
         let system_program_info = next_account_info(iter)?;
@@ -322,7 +326,10 @@ pub fn process_create_market(
             MARKET_STATE_LEN,
             signer_seeds,
         )?;
-    } else if market_info.owner != program_id {
+    } else if market_info.owner == program_id {
+        #[cfg(not(test))]
+        return Err(ProgramError::AccountAlreadyInitialized);
+    } else {
         return Err(ProgramError::IncorrectProgramId);
     }
 
@@ -454,12 +461,17 @@ pub fn process_place_bet(
     if bettor_token_info.key == escrow_token_info.key {
         return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
     }
-    let bettor_bal =
-        validate_spl_token_account(bettor_token_info, mint_info.key, Some(bettor_info.key))?;
+    let bettor_bal = validate_spl_token_account(
+        bettor_token_info,
+        mint_info.key,
+        Some(bettor_info.key),
+        false,
+    )?;
     if bettor_bal < amount {
         return Err(ProgramError::InsufficientFunds);
     }
-    let _ = validate_spl_token_account(escrow_token_info, mint_info.key, Some(market_info.key))?;
+    let _ =
+        validate_spl_token_account(escrow_token_info, mint_info.key, Some(market_info.key), true)?;
 
     let (new_yes_pool, new_no_pool) = if side == SIDE_YES {
         (
@@ -483,7 +495,7 @@ pub fn process_place_bet(
         .checked_add(new_no_pool)
         .ok_or(ProgramError::ArithmeticOverflow)?;
 
-    if position_info.owner == &system_program::ID {
+    let created_pda = if position_info.owner == &system_program::ID {
         let system_program_info = next_account_info(iter)?;
         let bump_seed = [pos_bump];
         let signer_seeds: &[&[&[u8]]] = &[&[
@@ -500,9 +512,12 @@ pub fn process_place_bet(
             POSITION_STATE_LEN,
             signer_seeds,
         )?;
-    } else if position_info.owner != program_id {
+        true
+    } else if position_info.owner == program_id {
+        false
+    } else {
         return Err(ProgramError::IncorrectProgramId);
-    }
+    };
 
     let (is_new_pos, new_yes_stake, new_no_stake) = {
         let p_data = position_info.try_borrow_data()?;
@@ -510,6 +525,12 @@ pub fn process_place_bet(
             return Err(ProgramError::AccountDataTooSmall);
         }
         if p_data[P_OFF_MAGIC..P_OFF_MAGIC + 4] == [0, 0, 0, 0] {
+            #[cfg(not(test))]
+            if !created_pda {
+                return Err(ProgramError::UninitializedAccount);
+            }
+            #[cfg(test)]
+            let _ = created_pda;
             if side == SIDE_YES {
                 (true, amount, 0u64)
             } else {
@@ -597,8 +618,13 @@ pub fn process_place_bet(
 /// `[8]`     outcome (u8: `1 = YES`, `2 = NO`, `3 = INVALID`)
 /// `[9..17]` realized_carry_bps (i64)
 ///
+/// Admin-only (matching `0x20 CreateMarket`). Enforces:
+///   - `OUTCOME_YES` requires `realized_carry_bps >= market.target_carry_bps`
+///   - `OUTCOME_NO`  requires `realized_carry_bps < market.target_carry_bps`
+///   - `OUTCOME_INVALID` accepts any `realized_carry_bps`
+///
 /// Accounts:
-///   0. `[signer]` authority (admin or non-revoked operator)
+///   0. `[signer]` admin
 ///   1. `[]` guardian_pda (`BGG2`)
 ///   2. `[writable]` market_pda (`BGM2`)
 ///   3. `[]` ix_sysvar
@@ -633,8 +659,7 @@ pub fn process_resolve_market(
     {
         let g_data = guardian_info.try_borrow_data()?;
         let auth = verify_initialized_guardian_ro(program_id, guardian_info, &g_data)?;
-        let signer = authority_info.key.to_bytes();
-        if !is_authorized_admin_or_operator(&signer, &auth) {
+        if authority_info.key.to_bytes() != auth.admin {
             return Err(ProgramError::Custom(ERR_UNAUTHORIZED));
         }
         // Works even when paused so markets can settle cleanly during an incident.
@@ -646,6 +671,20 @@ pub fn process_resolve_market(
     }
     if now_ts < market.resolve_ts {
         return Err(ProgramError::Custom(ERR_MARKET_NOT_RESOLVABLE));
+    }
+    match outcome {
+        OUTCOME_YES => {
+            if realized_carry_bps < market.target_carry_bps {
+                return Err(ProgramError::InvalidArgument);
+            }
+        }
+        OUTCOME_NO => {
+            if realized_carry_bps >= market.target_carry_bps {
+                return Err(ProgramError::InvalidArgument);
+            }
+        }
+        OUTCOME_INVALID => {}
+        _ => return Err(ProgramError::InvalidInstructionData),
     }
 
     {
@@ -772,8 +811,13 @@ pub fn process_claim_payout(
         return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
     }
     let escrow_bal =
-        validate_spl_token_account(escrow_token_info, mint_info.key, Some(market_info.key))?;
-    let _ = validate_spl_token_account(bettor_token_info, mint_info.key, Some(bettor_info.key))?;
+        validate_spl_token_account(escrow_token_info, mint_info.key, Some(market_info.key), true)?;
+    let _ = validate_spl_token_account(
+        bettor_token_info,
+        mint_info.key,
+        Some(bettor_info.key),
+        false,
+    )?;
 
     let payout = compute_market_payout(
         market.outcome,

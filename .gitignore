@@ -24,6 +24,5 @@ node_modules/
 
 # Rust / Solana SBF build outputs
 target/
-Cargo.lock
 artifacts/
 *.so

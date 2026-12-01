@@ -12,22 +12,23 @@
 //!     0x05 `PublishRegimeCheckpoint` — Calibrated 7-day funding-regime & microstructure checkpoint.
 //!     0x06 `ValidateExecutionIntent` — 27B payload (`28B` w/ tag): `OPEN (0)` via shared
 //!                                      `validate_open_gate`, or `REDUCE_ONLY (1)` emergency unwind.
-//!     0x07 `RevokeOperator`          — 0s-timelock operator kill-switch clearing matching pending proposal.
+//!     0x07 `RevokeOperator`          — 0s-timelock operator kill-switch clearing matching pending proposal & pending admin.
 //!     0x08 `ProposeAdminTransfer`    — Timelocked 2-step admin rotation proposal.
 //!     0x09 `AcceptAdminTransfer`     — Pending admin acceptance preserving `pda_seed_key`.
 //!     0x0A `CancelAdminTransfer`     — Admin cancellation of pending admin transfer.
 //!
-//!   Custodial SPL Vault (`vault.rs`, `BGV2` 192B + `BGR2` 80B):
-//!     0x10 `InitVault`               — Initialize custodial SPL vault with whitelisted venue dest.
-//!     0x11 `VaultDeposit`            — ERC-4626 virtual-offset `u128` share mint via raw SPL CPI.
-//!     0x12 `VaultAllocate`           — Shared `validate_open_gate` + allocation cap + PDA-signed CPI.
-//!     0x13 `VaultReturn`             — Principal recall & yield accrual (works even when paused).
-//!     0x14 `VaultWithdraw`           — Share redemption (works even when paused; never burns on `6026`).
+//!   Custodial SPL Vault (`vault.rs`, `BGV2` 224B + `BGR2` 80B):
+//!     0x10 `InitVault`               — 25B wire: initialize custodial SPL vault + yield vesting window.
+//!     0x11 `VaultDeposit`            — ERC-4626 (`10^3` virtual offset) `u128` shares via internal ledger.
+//!     0x12 `VaultAllocate`           — Shared `validate_open_gate` + cap + managed liquid guard.
+//!     0x13 `VaultReturn`             — Principal recall & linearly vested yield accrual (works paused).
+//!     0x14 `VaultWithdraw`           — Vested share redemption (works paused; full-exit orphan guard).
+//!     0x15 `VaultRealizeLoss`        — 17B wire: admin-only realized-loss write-down (works paused).
 //!
 //!   Funding-Regime Binary Prediction Market (`market.rs`, `BGM2` 224B + `BGP2` 96B):
 //!     0x20 `CreateMarket`            — Initialize pari-mutuel funding-regime market PDA.
 //!     0x21 `PlaceBet`                — YES/NO SPL stake before `close_ts`.
-//!     0x22 `ResolveMarket`           — Settle outcome (`YES`/`NO`/`INVALID`) at/after `resolve_ts`.
+//!     0x22 `ResolveMarket`           — Admin-only settlement with `target_carry_bps` consistency.
 //!     0x23 `ClaimPayout`             — Exact `u128` pro-rata payout or full refund (works when paused).
 
 #![allow(unexpected_cfgs)]
@@ -69,8 +70,10 @@ pub use market::{
     POSITION_MAGIC, POSITION_SEED, POSITION_STATE_LEN, SIDE_NO, SIDE_YES,
 };
 pub use vault::{
-    compute_deposit_shares, compute_withdraw_payout, derive_receipt_pda, derive_vault_pda,
+    clamp_locked_yield_preserving_deadline, compute_deposit_shares, compute_withdraw_payout,
+    current_locked_yield, derive_receipt_pda, derive_vault_pda, MAX_YIELD_VESTING_SECS,
     RECEIPT_MAGIC, RECEIPT_SEED, RECEIPT_STATE_LEN, VAULT_MAGIC, VAULT_SEED, VAULT_STATE_LEN,
+    VIRTUAL_ASSETS, VIRTUAL_SHARES,
 };
 
 #[cfg(not(feature = "no-entrypoint"))]
@@ -94,12 +97,13 @@ pub const IX_PROPOSE_ADMIN_TRANSFER: u8 = 0x08;
 pub const IX_ACCEPT_ADMIN_TRANSFER: u8 = 0x09;
 pub const IX_CANCEL_ADMIN_TRANSFER: u8 = 0x0A;
 
-// Vault instruction tags (`0x10..=0x14`)
+// Vault instruction tags (`0x10..=0x15`)
 pub const IX_INIT_VAULT: u8 = 0x10;
 pub const IX_VAULT_DEPOSIT: u8 = 0x11;
 pub const IX_VAULT_ALLOCATE: u8 = 0x12;
 pub const IX_VAULT_RETURN: u8 = 0x13;
 pub const IX_VAULT_WITHDRAW: u8 = 0x14;
+pub const IX_VAULT_REALIZE_LOSS: u8 = 0x15;
 
 // Market instruction tags (`0x20..=0x23`)
 pub const IX_CREATE_MARKET: u8 = 0x20;
@@ -132,7 +136,7 @@ pub const HARD_BLOCKED_VENUE_MASK: u16 = !ALLOWED_UNIVERSE_MASK;
 
 pub const MAX_VALID_UNTIL_WINDOW_SECS: i64 = 300; // 5 min strict replay/freshness bound
 
-// Custom ProgramError codes (`6000..=6032`)
+// Custom ProgramError codes (`6000..=6033`)
 pub const ERR_INVALID_ADMIN: u32 = 6000;
 pub const ERR_INVALID_PDA: u32 = 6001;
 pub const ERR_INVALID_INSTRUCTIONS_SYSVAR: u32 = 6002;
@@ -166,6 +170,7 @@ pub const ERR_MARKET_NOT_RESOLVABLE: u32 = 6029;
 pub const ERR_MARKET_ALREADY_RESOLVED: u32 = 6030;
 pub const ERR_ALREADY_CLAIMED: u32 = 6031;
 pub const ERR_ZERO_AMOUNT: u32 = 6032;
+pub const ERR_LOSS_EXCEEDS_ALLOCATED: u32 = 6033;
 
 // ---------------------------------------------------------------------------
 // Entrypoint Instruction Dispatcher
@@ -209,12 +214,13 @@ pub fn process_instruction(
             guardian::process_cancel_admin_transfer(program_id, accounts, payload)
         }
 
-        // Custodial SPL Vault (`0x10..=0x14`)
+        // Custodial SPL Vault (`0x10..=0x15`)
         IX_INIT_VAULT => vault::process_init_vault(program_id, accounts, payload),
         IX_VAULT_DEPOSIT => vault::process_vault_deposit(program_id, accounts, payload),
         IX_VAULT_ALLOCATE => vault::process_vault_allocate(program_id, accounts, payload),
         IX_VAULT_RETURN => vault::process_vault_return(program_id, accounts, payload),
         IX_VAULT_WITHDRAW => vault::process_vault_withdraw(program_id, accounts, payload),
+        IX_VAULT_REALIZE_LOSS => vault::process_vault_realize_loss(program_id, accounts, payload),
 
         // Funding-Regime Binary Prediction Market (`0x20..=0x23`)
         IX_CREATE_MARKET => market::process_create_market(program_id, accounts, payload),
@@ -499,20 +505,23 @@ pub fn validate_spl_mint(mint_info: &AccountInfo) -> Result<u8, ProgramError> {
     Ok(data[44])
 }
 
-/// Strictly validates an SPL Token Account (`spl_token::state::Account`, 165 bytes):
+/// Validates an SPL Token Account (`spl_token::state::Account`, 165 bytes):
 ///   - `owner == SPL_TOKEN_PROGRAM_ID`
 ///   - `data.len() == 165`
 ///   - `mint == expected_mint`
 ///   - `owner == expected_owner` (if `Some`)
 ///   - `state == 1` (Initialized; rejects Uninitialized `0` and Frozen `2`)
-///   - `delegate_option == 0` and `delegated_amount == 0` (blocks delegated drain)
-///   - `close_authority_option == 0` (None — blocks external close)
+///   - When `strict_custodial == true` (for program-custodied `vault_token_acct` and
+///     `escrow_token_acct`), ALSO enforces:
+///       - `delegate_option == 0` and `delegated_amount == 0` (blocks delegated drain)
+///       - `close_authority_option == 0` (None — blocks external close)
 ///
 /// Returns the current SPL token balance (`amount: u64`).
 pub fn validate_spl_token_account(
     acct: &AccountInfo,
     expected_mint: &Pubkey,
     expected_owner: Option<&Pubkey>,
+    strict_custodial: bool,
 ) -> Result<u64, ProgramError> {
     if acct.owner != &SPL_TOKEN_PROGRAM_ID {
         return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
@@ -531,21 +540,23 @@ pub fn validate_spl_token_account(
             return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
         }
     }
-    // [72..76] delegate_option (COption::None == 0)
-    if read_u32(&data, 72) != 0 {
-        return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
-    }
     // [108] AccountState::Initialized == 1
     if data[108] != 1 {
         return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
     }
-    // [121..129] delegated_amount == 0
-    if read_u64(&data, 121) != 0 {
-        return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
-    }
-    // [129..133] close_authority_option (COption::None == 0)
-    if read_u32(&data, 129) != 0 {
-        return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
+    if strict_custodial {
+        // [72..76] delegate_option (COption::None == 0)
+        if read_u32(&data, 72) != 0 {
+            return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
+        }
+        // [121..129] delegated_amount == 0
+        if read_u64(&data, 121) != 0 {
+            return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
+        }
+        // [129..133] close_authority_option (COption::None == 0)
+        if read_u32(&data, 129) != 0 {
+            return Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT));
+        }
     }
     Ok(read_u64(&data, 64))
 }
@@ -1008,6 +1019,20 @@ mod tests {
         out
     }
 
+    fn build_init_vault_ix(
+        valid_until_ts: i64,
+        max_allocation_raw: u64,
+        yield_vesting_secs: u64,
+    ) -> Vec<u8> {
+        let mut out = Vec::with_capacity(25);
+        out.push(IX_INIT_VAULT);
+        out.extend_from_slice(&valid_until_ts.to_le_bytes());
+        out.extend_from_slice(&max_allocation_raw.to_le_bytes());
+        out.extend_from_slice(&yield_vesting_secs.to_le_bytes());
+        assert_eq!(out.len(), 25);
+        out
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn build_vault_allocate_ix(
         valid_until_ts: i64,
@@ -1297,7 +1322,7 @@ mod tests {
             ],
         );
 
-        // BasisGuardVault (BGV2, 192B)
+        // BasisGuardVault (BGV2, 224B)
         assert_non_overlapping_ranges(
             VAULT_STATE_LEN,
             &[
@@ -1316,6 +1341,10 @@ mod tests {
                 ("deposit_count", V_OFF_DEPOSIT_COUNT, 8, 8),
                 ("allocate_count", V_OFF_ALLOCATE_COUNT, 8, 8),
                 ("withdraw_count", V_OFF_WITHDRAW_COUNT, 8, 8),
+                ("managed_liquid_raw", V_OFF_MANAGED_LIQUID_RAW, 8, 8),
+                ("locked_yield_raw", V_OFF_LOCKED_YIELD_RAW, 8, 8),
+                ("yield_lock_ts", V_OFF_YIELD_LOCK_TS, 8, 8),
+                ("yield_vesting_secs", V_OFF_YIELD_VESTING_SECS, 8, 8),
             ],
         );
 
@@ -2066,39 +2095,53 @@ mod tests {
         let spl_owner = SPL_TOKEN_PROGRAM_ID;
         let sv_owner = sysvar::ID;
 
-        // 1. Strict SPL token validation rejects delegated / close_auth / frozen / wrong-len accounts (`6025`)
+        // 1. Strict custodial SPL token validation rejects delegated / close_auth / frozen / wrong-len accounts (`6025`),
+        //    while non-custodial validation (`strict_custodial = false`) permits user delegates / close_auth!
         {
             let mut bad_delegated = make_spl_token_acct_bytes(&mint, &vault_pda, 0, 1, 1, 0);
             let mut lam = 1;
             let info = AccountInfo::new(&vault_tok, false, false, &mut lam, &mut bad_delegated, &spl_owner, false, 0);
             assert_eq!(
-                validate_spl_token_account(&info, &mint, Some(&vault_pda)),
+                validate_spl_token_account(&info, &mint, Some(&vault_pda), true),
                 Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT))
+            );
+            assert_eq!(
+                validate_spl_token_account(&info, &mint, Some(&vault_pda), false),
+                Ok(0)
             );
             let mut bad_close = make_spl_token_acct_bytes(&mint, &vault_pda, 0, 1, 0, 1);
             let info2 = AccountInfo::new(&vault_tok, false, false, &mut lam, &mut bad_close, &spl_owner, false, 0);
             assert_eq!(
-                validate_spl_token_account(&info2, &mint, Some(&vault_pda)),
+                validate_spl_token_account(&info2, &mint, Some(&vault_pda), true),
                 Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT))
+            );
+            assert_eq!(
+                validate_spl_token_account(&info2, &mint, Some(&vault_pda), false),
+                Ok(0)
             );
             let mut frozen = make_spl_token_acct_bytes(&mint, &vault_pda, 0, 2, 0, 0);
             let info3 = AccountInfo::new(&vault_tok, false, false, &mut lam, &mut frozen, &spl_owner, false, 0);
             assert_eq!(
-                validate_spl_token_account(&info3, &mint, Some(&vault_pda)),
+                validate_spl_token_account(&info3, &mint, Some(&vault_pda), true),
+                Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT))
+            );
+            assert_eq!(
+                validate_spl_token_account(&info3, &mint, Some(&vault_pda), false),
                 Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT))
             );
             let mut short = vec![0u8; 164];
             let info4 = AccountInfo::new(&vault_tok, false, false, &mut lam, &mut short, &spl_owner, false, 0);
             assert_eq!(
-                validate_spl_token_account(&info4, &mint, Some(&vault_pda)),
+                validate_spl_token_account(&info4, &mint, Some(&vault_pda), true),
                 Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT))
             );
         }
 
-        // 2. InitVault (`0x10`, max_allocation_raw = 800_000)
+        // 2. InitVault (`0x10`, 25B wire: max_allocation_raw = 800_000, yield_vesting_secs = 0)
         {
-            let ix_zero = build_u64_ix(IX_INIT_VAULT, now + 60, 0);
-            let ix_ok = build_u64_ix(IX_INIT_VAULT, now + 60, 800_000);
+            let ix_zero = build_init_vault_ix(now + 60, 0, 0);
+            let ix_bad_vest = build_init_vault_ix(now + 60, 800_000, MAX_YIELD_VESTING_SECS + 1);
+            let ix_ok = build_init_vault_ix(now + 60, 800_000, 0);
             let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6) = (1, 1, 1, 1, 1, 1, 1);
             let mut a_dat = Vec::new();
             let mut sv = h.sysvar_data.clone();
@@ -2115,11 +2158,17 @@ mod tests {
                 process_instruction(&h.program_id, &accts, &ix_zero),
                 Err(ProgramError::Custom(ERR_ZERO_AMOUNT))
             );
+            assert_eq!(
+                process_instruction(&h.program_id, &accts, &ix_bad_vest),
+                Err(ProgramError::Custom(ERR_POLICY_OUT_OF_BOUNDS))
+            );
             process_instruction(&h.program_id, &accts, &ix_ok).unwrap();
             assert_eq!(
                 process_instruction(&h.program_id, &accts, &ix_ok),
                 Err(ProgramError::AccountAlreadyInitialized)
             );
+            assert_eq!(read_u64(&vault_dat, V_OFF_MANAGED_LIQUID_RAW), 0);
+            assert_eq!(read_u64(&vault_dat, V_OFF_YIELD_VESTING_SECS), 0);
         }
 
         // 3. Self-transfer deposit attempt (`src == dst`) -> ERR_INVALID_TOKEN_ACCOUNT (6025)
@@ -2148,7 +2197,7 @@ mod tests {
             );
         }
 
-        // 4. Alice deposits 1_000_000 -> mints 1_000_000 shares (1:1 via ERC-4626 virtual offset)
+        // 4. Alice deposits 1_000_000 -> mints 1_000_000_000 shares (10^3 ERC-4626 virtual offset)
         {
             let ix = build_u64_ix(IX_VAULT_DEPOSIT, now + 60, 1_000_000);
             let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
@@ -2168,8 +2217,9 @@ mod tests {
                 AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
             ];
             process_instruction(&h.program_id, &accts, &ix).unwrap();
-            assert_eq!(read_u64(&alice_rcpt_dat, R_OFF_SHARES), 1_000_000);
-            assert_eq!(read_u64(&vault_dat, V_OFF_TOTAL_SHARES), 1_000_000);
+            assert_eq!(read_u64(&alice_rcpt_dat, R_OFF_SHARES), 1_000_000_000);
+            assert_eq!(read_u64(&vault_dat, V_OFF_TOTAL_SHARES), 1_000_000_000);
+            assert_eq!(read_u64(&vault_dat, V_OFF_MANAGED_LIQUID_RAW), 1_000_000);
             assert_eq!(read_spl_balance(&vault_tok_dat), 1_000_000);
             assert_eq!(read_spl_balance(&alice_tok_dat), 9_000_000);
         }
@@ -2213,6 +2263,7 @@ mod tests {
             let ix_ok = build_vault_allocate_ix(now + 60, 700_000, VENUE_PACIFICA, 3, 0, 10_200, 23_300, 10_000);
             process_instruction(&h.program_id, &accts, &ix_ok).unwrap();
             assert_eq!(read_u64(&vault_dat, V_OFF_ALLOCATED_RAW), 700_000);
+            assert_eq!(read_u64(&vault_dat, V_OFF_MANAGED_LIQUID_RAW), 300_000);
             assert_eq!(read_spl_balance(&vault_tok_dat), 300_000);
             assert_eq!(read_spl_balance(&venue_dest_dat), 1_200_000);
         }
@@ -2241,9 +2292,9 @@ mod tests {
             );
         }
 
-        // 6. Illiquid withdraw (`payout 500_000 > liquid 300_000`) -> `6026` AND ZERO shares burned!
+        // 6. Illiquid withdraw (`payout 500_000 > managed_liquid 300_000`) -> `6026` AND ZERO shares burned!
         {
-            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 500_000);
+            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 500_000_000);
             let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
                 (1, 1, 1, 1, 1, 1, 1, 1, 1);
             let mut a_dat = Vec::new();
@@ -2266,14 +2317,14 @@ mod tests {
             );
             assert_eq!(
                 read_u64(&alice_rcpt_dat, R_OFF_SHARES),
-                1_000_000,
+                1_000_000_000,
                 "Failed illiquid withdraw must NEVER burn shares!"
             );
-            assert_eq!(read_u64(&vault_dat, V_OFF_TOTAL_SHARES), 1_000_000);
+            assert_eq!(read_u64(&vault_dat, V_OFF_TOTAL_SHARES), 1_000_000_000);
         }
 
         // 7. Bob deposits 1_000_000 while 700_000 is allocated (total_assets = 300k + 700k = 1_000_000)
-        //    -> Bob ALSO gets 1_000_000 shares (proves allocated_raw included in NAV)!
+        //    -> Bob ALSO gets 1_000_000_000 shares (proves allocated_raw included in NAV)!
         {
             let ix = build_u64_ix(IX_VAULT_DEPOSIT, now + 60, 1_000_000);
             let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
@@ -2293,8 +2344,9 @@ mod tests {
                 AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
             ];
             process_instruction(&h.program_id, &accts, &ix).unwrap();
-            assert_eq!(read_u64(&bob_rcpt_dat, R_OFF_SHARES), 1_000_000);
-            assert_eq!(read_u64(&vault_dat, V_OFF_TOTAL_SHARES), 2_000_000);
+            assert_eq!(read_u64(&bob_rcpt_dat, R_OFF_SHARES), 1_000_000_000);
+            assert_eq!(read_u64(&vault_dat, V_OFF_TOTAL_SHARES), 2_000_000_000);
+            assert_eq!(read_u64(&vault_dat, V_OFF_MANAGED_LIQUID_RAW), 1_300_000);
         }
 
         // 8. Pause guardian -> VaultReturn (`0x13`) with +200_000 yield AND VaultWithdraw (`0x14`) STILL WORK!
@@ -2320,15 +2372,16 @@ mod tests {
             process_instruction(&h.program_id, &accts, &ix_ret).unwrap();
             assert_eq!(read_u64(&vault_dat, V_OFF_ALLOCATED_RAW), 0);
             assert_eq!(read_u64(&vault_dat, V_OFF_REALIZED_YIELD_RAW), 200_000);
+            assert_eq!(read_u64(&vault_dat, V_OFF_MANAGED_LIQUID_RAW), 2_200_000);
             assert_eq!(read_spl_balance(&vault_tok_dat), 2_200_000);
         }
 
-        // Both Alice & Bob withdraw all shares while paused -> each receives 1_100_000 (+100_000 fair yield)!
+        // Both Alice & Bob withdraw all shares while paused -> each receives ~1_100_000 (+100_000 fair yield)!
         for (user, user_tok, user_tok_dat, rcpt, rcpt_dat) in [
             (alice, alice_tok, &mut alice_tok_dat, alice_rcpt, &mut alice_rcpt_dat),
             (bob, bob_tok, &mut bob_tok_dat, bob_rcpt, &mut bob_rcpt_dat),
         ] {
-            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 1_000_000);
+            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 1_000_000_000);
             let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
                 (1, 1, 1, 1, 1, 1, 1, 1, 1);
             let mut u_dat = Vec::new();
@@ -2347,7 +2400,6 @@ mod tests {
             ];
             process_instruction(&h.program_id, &accts, &ix_wd).unwrap();
             assert_eq!(read_u64(rcpt_dat, R_OFF_SHARES), 0);
-            // Floor division with +1 virtual offset gives 1_100_000 (or 1_099_999 for 1st, 1_100_001? Let's assert exact!)
             let bal = read_spl_balance(user_tok_dat);
             assert!(
                 (10_099_999..=10_100_000).contains(&bal),
@@ -2356,20 +2408,22 @@ mod tests {
             );
         }
         assert_eq!(read_u64(&vault_dat, V_OFF_TOTAL_SHARES), 0);
+        assert_eq!(read_u64(&vault_dat, V_OFF_MANAGED_LIQUID_RAW), 1);
 
-        // 9. ERC-4626 Anti-Inflation Unit Proof:
-        //    Direct donation of 1_000_000 before first deposit causes 1_000_000 deposit to round to 0 -> rejected (6032)!
+        // 9. ERC-4626 Anti-Inflation Unit Proof (`VIRTUAL_SHARES = 1_000`):
+        //    Tiny sub-rounding deposit (`1 * 1_000 / 1_001 = 0`) rejected with `ERR_ZERO_AMOUNT (6032)`!
         assert_eq!(
-            compute_deposit_shares(1_000_000, 1_000_000, 0, 0),
+            compute_deposit_shares(1, 1_000, 0, 0),
             Err(ProgramError::Custom(ERR_ZERO_AMOUNT))
         );
-        //    Attacker seeds 1 unit (1 share) + donates 1_000_000 -> victim deposits 1_000_000 -> attacker loses net capital!
-        let victim_shares = compute_deposit_shares(1_000_000, 1_000_001, 0, 1).unwrap();
-        assert_eq!(victim_shares, 1);
-        let attacker_out = compute_withdraw_payout(1, 2_000_001, 0, 2).unwrap();
+        //    Even if attacker seeds 1 unit (1_000 shares) + inflates internal assets to 1_000_001,
+        //    victim depositing 1_000_000 gets 1_999 shares and attacker loses ~50% of capital!
+        let victim_shares = compute_deposit_shares(1_000_000, 1_000_001, 0, 1_000).unwrap();
+        assert_eq!(victim_shares, 1_999);
+        let attacker_out = compute_withdraw_payout(1_000, 2_000_001, 0, 0, 2_999).unwrap();
         assert!(
-            attacker_out < 1_000_001,
-            "Inflation attacker must lose capital (got {} vs 1_000_001 spent)",
+            attacker_out < 600_000,
+            "Inflation attacker must suffer massive loss (got {} vs 1_000_001 spent)",
             attacker_out
         );
     }
@@ -2523,10 +2577,10 @@ mod tests {
         {
             let ix = build_resolve_market_ix(close_ts + 60, OUTCOME_YES, 650);
             let (mut l0, mut l1, mut l2, mut l3) = (1, 1, 1, 1);
-            let mut o_dat = Vec::new();
+            let mut a_dat = Vec::new();
             let mut sv = h.sysvar_data.clone();
             let accts = [
-                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
                 AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
                 AccountInfo::new(&m1_pda, false, true, &mut l2, &mut m1_dat, &h.program_id, false, 0),
                 AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l3, &mut sv, &sv_owner, false, 0),
@@ -2537,15 +2591,15 @@ mod tests {
             );
         }
 
-        // Resolve at resolve_ts (YES wins), then duplicate resolve -> ERR_MARKET_ALREADY_RESOLVED (6030)
+        // Resolve at resolve_ts (YES wins, admin-only), then duplicate resolve -> ERR_MARKET_ALREADY_RESOLVED (6030)
         set_clock_ts(resolve_ts);
         {
             let ix = build_resolve_market_ix(resolve_ts + 60, OUTCOME_YES, 650);
             let (mut l0, mut l1, mut l2, mut l3) = (1, 1, 1, 1);
-            let mut o_dat = Vec::new();
+            let mut a_dat = Vec::new();
             let mut sv = h.sysvar_data.clone();
             let accts = [
-                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
                 AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
                 AccountInfo::new(&m1_pda, false, true, &mut l2, &mut m1_dat, &h.program_id, false, 0),
                 AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l3, &mut sv, &sv_owner, false, 0),
@@ -2656,7 +2710,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // 7. Dust-Safe PDA Creation CPI Tests + All 33 Error Codes (`6000..=6032`) Sanity
+    // 7. Dust-Safe PDA Creation CPI Tests + All 34 Error Codes (`6000..=6033`) Sanity
     // -----------------------------------------------------------------------
     #[test]
     fn test_dust_safe_pda_creation_and_all_error_codes_distinct() {
@@ -2664,7 +2718,7 @@ mod tests {
         let h = Harness::new();
         let sys_owner = system_program::ID;
 
-        // Verify all 33 error codes 6000..=6032 are contiguous & unique
+        // Verify all 34 error codes 6000..=6033 are contiguous & unique
         let codes = [
             ERR_INVALID_ADMIN,
             ERR_INVALID_PDA,
@@ -2699,8 +2753,9 @@ mod tests {
             ERR_MARKET_ALREADY_RESOLVED,
             ERR_ALREADY_CLAIMED,
             ERR_ZERO_AMOUNT,
+            ERR_LOSS_EXCEEDS_ALLOCATED,
         ];
-        assert_eq!(codes.len(), 33);
+        assert_eq!(codes.len(), 34);
         for (idx, &code) in codes.iter().enumerate() {
             assert_eq!(code, 6000 + idx as u32);
         }
@@ -2941,7 +2996,7 @@ mod tests {
         {
             let bad_self_owned = Pubkey::new_from_array([0xE9u8; 32]);
             let mut bad_self_dat = make_spl_token_acct_bytes(&mint, &vault_pda, 0, 1, 0, 0);
-            let ix = build_u64_ix(IX_INIT_VAULT, now + 60, 500_000);
+            let ix = build_init_vault_ix(now + 60, 500_000, 0);
             let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6) = (1, 1, 1, 1, 1, 1, 1);
             let mut a_dat = Vec::new();
             let mut sv = h.sysvar_data.clone();
@@ -2962,7 +3017,7 @@ mod tests {
 
         // Valid InitVault + CreateMarket
         {
-            let ix = build_u64_ix(IX_INIT_VAULT, now + 60, 500_000);
+            let ix = build_init_vault_ix(now + 60, 500_000, 0);
             let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6) = (1, 1, 1, 1, 1, 1, 1);
             let mut a_dat = Vec::new();
             let mut sv = h.sysvar_data.clone();
@@ -3070,10 +3125,10 @@ mod tests {
         let sv_owner = sysvar::ID;
 
         // Case A: Market #20 -> Alice bets BOTH YES (150k) & NO (250k) -> Resolved INVALID -> exact 400k refund!
-        // Case B: Market #21 -> Alice bets ONLY NO (300k), yes_pool == 0 -> Resolved YES -> exact 300k refund!
-        for (market_id, bets, resolve_outcome, expected_refund) in [
-            (20u64, vec![(SIDE_YES, 150_000u64), (SIDE_NO, 250_000u64)], OUTCOME_INVALID, 400_000u64),
-            (21u64, vec![(SIDE_NO, 300_000u64)], OUTCOME_YES, 300_000u64),
+        // Case B: Market #21 -> Alice bets ONLY NO (300k), yes_pool == 0 -> Resolved YES (realized 500 >= target 409) -> exact 300k refund!
+        for (market_id, bets, resolve_outcome, realized_carry, expected_refund) in [
+            (20u64, vec![(SIDE_YES, 150_000u64), (SIDE_NO, 250_000u64)], OUTCOME_INVALID, 0i64, 400_000u64),
+            (21u64, vec![(SIDE_NO, 300_000u64)], OUTCOME_YES, 500i64, 300_000u64),
         ] {
             set_clock_ts(now);
             let bal_before = read_spl_balance(&alice_tok_dat);
@@ -3123,12 +3178,12 @@ mod tests {
 
             set_clock_ts(now + 500);
             {
-                let ix = build_resolve_market_ix(now + 560, resolve_outcome, 0);
+                let ix = build_resolve_market_ix(now + 560, resolve_outcome, realized_carry);
                 let (mut l0, mut l1, mut l2, mut l3) = (1, 1, 1, 1);
-                let mut o_dat = Vec::new();
+                let mut a_dat = Vec::new();
                 let mut sv = h.sysvar_data.clone();
                 let accts = [
-                    AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                    AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
                     AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
                     AccountInfo::new(&m_pda, false, true, &mut l2, &mut m_dat, &h.program_id, false, 0),
                     AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l3, &mut sv, &sv_owner, false, 0),
@@ -3188,7 +3243,7 @@ mod tests {
         // Dust-griefed Vault PDA (1 lamport) -> Transfer(2) + Allocate(8) + Assign(1)
         {
             clear_cpi_log();
-            let ix = build_u64_ix(IX_INIT_VAULT, now + 60, 100_000);
+            let ix = build_init_vault_ix(now + 60, 100_000, 3_600);
             let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
                 (10_000_000, 1, 1, 1, 1, 1, 1, 1);
             let mut a_dat = Vec::new();
@@ -3396,21 +3451,26 @@ mod tests {
         let spl_owner = SPL_TOKEN_PROGRAM_ID;
         let sv_owner = sysvar::ID;
 
-        // 1. `validate_spl_token_account` rejects non-zero `delegated_amount` even when `delegate_option == 0`
+        // 1. `validate_spl_token_account` (`strict_custodial = true`) rejects non-zero `delegated_amount`
+        //    even when `delegate_option == 0`
         {
             let mut bad_del_amt = make_spl_token_acct_bytes(&mint, &vault_pda, 100, 1, 0, 0);
             write_u64(&mut bad_del_amt, 121, 50);
             let mut lam = 1;
             let info = AccountInfo::new(&vault_tok, false, false, &mut lam, &mut bad_del_amt, &spl_owner, false, 0);
             assert_eq!(
-                validate_spl_token_account(&info, &mint, Some(&vault_pda)),
+                validate_spl_token_account(&info, &mint, Some(&vault_pda), true),
                 Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT))
+            );
+            assert_eq!(
+                validate_spl_token_account(&info, &mint, Some(&vault_pda), false),
+                Ok(100)
             );
         }
 
-        // 2. InitVault + Alice & Bob each deposit 1_000_000
+        // 2. InitVault (vesting = 0) + Alice & Bob each deposit 1_000_000
         {
-            let ix = build_u64_ix(IX_INIT_VAULT, now + 60, 1_000_000);
+            let ix = build_init_vault_ix(now + 60, 1_000_000, 0);
             let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6) = (1, 1, 1, 1, 1, 1, 1);
             let mut a_dat = Vec::new();
             let mut sv = h.sysvar_data.clone();
@@ -3498,7 +3558,7 @@ mod tests {
             (alice, alice_tok, &mut alice_tok_dat, alice_rcpt, &mut alice_rcpt_dat),
             (bob, bob_tok, &mut bob_tok_dat, bob_rcpt, &mut bob_rcpt_dat),
         ] {
-            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 1_000_000);
+            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 1_000_000_000);
             let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
                 (1, 1, 1, 1, 1, 1, 1, 1, 1);
             let mut u_dat = Vec::new();
@@ -3518,13 +3578,56 @@ mod tests {
             process_instruction(&h.program_id, &accts, &ix_wd).unwrap();
         }
         assert_eq!(read_u64(&vault_dat, V_OFF_TOTAL_SHARES), 0);
+        assert_eq!(read_u64(&vault_dat, V_OFF_MANAGED_LIQUID_RAW), 1);
         assert_eq!(read_spl_balance(&vault_tok_dat), 1, "Exact 1-wei virtual share dust remains");
 
-        // 5. Carol re-deposits into 1-wei-dust/0-share vault:
-        //    - amount == 1 rounds to 0 shares -> ERR_ZERO_AMOUNT (6032) without stealing!
-        //    - amount == 1_000_000 mints 500_000 shares -> full withdraw recovers exact 1_000_000!
+        // 5. Carol re-deposits into 1-wei-dust/0-share vault (`VIRTUAL_SHARES = 1_000`):
+        //    - amount == 1 mints 500 shares (no deposit DoS!) and withdraws exact 1 (cannot steal dust!)
+        //    - amount == 1_000_000 mints 500_000_000 shares -> full withdraw recovers exact 1_000_000!
         {
             let ix_dust = build_u64_ix(IX_VAULT_DEPOSIT, now + 60, 1);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut c_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&carol, true, false, &mut l0, &mut c_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&carol_rcpt, false, true, &mut l3, &mut carol_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&carol_tok, false, true, &mut l5, &mut carol_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l6, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_dust).unwrap();
+            assert_eq!(read_u64(&carol_rcpt_dat, R_OFF_SHARES), 500);
+        }
+        {
+            let ix_wd1 = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 500);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut c_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&carol, true, false, &mut l0, &mut c_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&carol_rcpt, false, true, &mut l3, &mut carol_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&carol_tok, false, true, &mut l6, &mut carol_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_wd1).unwrap();
+            assert_eq!(read_spl_balance(&carol_tok_dat), 2_000_000, "Carol gets back exact 1 without stealing dust");
+            assert_eq!(read_spl_balance(&vault_tok_dat), 1);
+        }
+        {
             let ix_big = build_u64_ix(IX_VAULT_DEPOSIT, now + 60, 1_000_000);
             let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
                 (1, 1, 1, 1, 1, 1, 1, 1, 1);
@@ -3542,15 +3645,11 @@ mod tests {
                 AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
                 AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
             ];
-            assert_eq!(
-                process_instruction(&h.program_id, &accts, &ix_dust),
-                Err(ProgramError::Custom(ERR_ZERO_AMOUNT))
-            );
             process_instruction(&h.program_id, &accts, &ix_big).unwrap();
-            assert_eq!(read_u64(&carol_rcpt_dat, R_OFF_SHARES), 500_000);
+            assert_eq!(read_u64(&carol_rcpt_dat, R_OFF_SHARES), 500_000_000);
         }
         {
-            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 500_000);
+            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 500_000_000);
             let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
                 (1, 1, 1, 1, 1, 1, 1, 1, 1);
             let mut c_dat = Vec::new();
@@ -3608,7 +3707,7 @@ mod tests {
 
         // Init vault & market first
         {
-            let ix = build_u64_ix(IX_INIT_VAULT, now + 60, 500_000);
+            let ix = build_init_vault_ix(now + 60, 500_000, 0);
             let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6) = (1, 1, 1, 1, 1, 1, 1);
             let mut a_dat = Vec::new();
             let mut sv = h.sysvar_data.clone();
@@ -3795,5 +3894,1922 @@ mod tests {
                 Err(ProgramError::Custom(ERR_INVALID_INSTRUCTIONS_SYSVAR))
             );
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // 16. HIGH-1: Managed-Liquid Ledger Donation Immunity, Empty-Vault Return
+    //     Guard, 9-Dec JitoSOL Scaling & Multi-Victim `VIRTUAL_SHARES = 1_000`
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_high1_managed_liquid_donation_immunity_jitosol_9dec_scaling_and_empty_return_block() {
+        let now = 1_796_130_000i64;
+        let _lock = with_mock_clock(now);
+        let mut h = Harness::new();
+        h.init_default().unwrap();
+        h.publish_fresh_checkpoint(now).unwrap();
+
+        let mint = Pubkey::new_from_array([0x71u8; 32]);
+        let (vault_pda, _) = derive_vault_pda(&h.program_id, &h.pda, &mint);
+        let vault_tok = Pubkey::new_from_array([0x72u8; 32]);
+        let venue_dest = Pubkey::new_from_array([0x73u8; 32]);
+        let attacker = Pubkey::new_from_array([0x74u8; 32]);
+        let attacker_tok = Pubkey::new_from_array([0x75u8; 32]);
+        let (attacker_rcpt, _) = derive_receipt_pda(&h.program_id, &vault_pda, &attacker);
+
+        let mut mint_dat = make_spl_mint_bytes(6, true);
+        let mut vault_dat = vec![0u8; VAULT_STATE_LEN];
+        // Pre-fund vault_token_acct with an unsolicited 50M SPL donation BEFORE InitVault!
+        let mut vault_tok_dat = make_spl_token_acct_bytes(&mint, &vault_pda, 50_000_000, 1, 0, 0);
+        let mut venue_dest_dat = make_spl_token_acct_bytes(&mint, &h.operator, 10_000_000, 1, 0, 0);
+        let mut attacker_tok_dat = make_spl_token_acct_bytes(&mint, &attacker, 10_000_000, 1, 0, 0);
+        let mut attacker_rcpt_dat = vec![0u8; RECEIPT_STATE_LEN];
+
+        let sys_owner = system_program::ID;
+        let spl_owner = SPL_TOKEN_PROGRAM_ID;
+        let sv_owner = sysvar::ID;
+
+        // 1. InitVault with pre-existing unsolicited 50M SPL balance -> managed_liquid_raw MUST start at 0!
+        {
+            let ix = build_init_vault_ix(now + 60, 100_000_000, 0);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6) = (1, 1, 1, 1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, false, &mut l4, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, false, &mut l5, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l6, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+            assert_eq!(read_u64(&vault_dat, V_OFF_MANAGED_LIQUID_RAW), 0);
+        }
+
+        // 2. VaultReturn into 0-share empty vault rejected with ERR_ZERO_AMOUNT (prevents stranding yield!)
+        {
+            let ix_ret = build_u64_ix(IX_VAULT_RETURN, now + 60, 1_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l4, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            assert_eq!(
+                process_instruction(&h.program_id, &accts, &ix_ret),
+                Err(ProgramError::Custom(ERR_ZERO_AMOUNT))
+            );
+        }
+
+        // 3. Attacker deposits 1 wei + sends ANOTHER 50M unsolicited SPL donation directly into vault_tok!
+        {
+            let ix = build_u64_ix(IX_VAULT_DEPOSIT, now + 60, 1);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&attacker, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&attacker_rcpt, false, true, &mut l3, &mut attacker_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&attacker_tok, false, true, &mut l5, &mut attacker_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l6, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+            assert_eq!(read_u64(&attacker_rcpt_dat, R_OFF_SHARES), 1_000);
+            assert_eq!(read_u64(&vault_dat, V_OFF_MANAGED_LIQUID_RAW), 1);
+        }
+        // Simulate raw SPL transfer donation of +50_000_000 directly to vault_tok (now 100_000_001 SPL!)
+        let donated_bal = read_spl_balance(&vault_tok_dat) + 50_000_000;
+        write_u64(&mut vault_tok_dat, 64, donated_bal);
+        assert_eq!(read_spl_balance(&vault_tok_dat), 100_000_001);
+
+        // 4. 5 consecutive victims deposit 1_000_000 each -> EVERY victim gets exact 1_000_000_000 shares!
+        let mut victims = Vec::new();
+        for i in 0..5u8 {
+            let v = Pubkey::new_from_array([0x80u8 + i; 32]);
+            let v_tok = Pubkey::new_from_array([0x90u8 + i; 32]);
+            let (v_rcpt, _) = derive_receipt_pda(&h.program_id, &vault_pda, &v);
+            let mut v_tok_dat = make_spl_token_acct_bytes(&mint, &v, 1_000_000, 1, 0, 0);
+            let mut v_rcpt_dat = vec![0u8; RECEIPT_STATE_LEN];
+            let ix = build_u64_ix(IX_VAULT_DEPOSIT, now + 60, 1_000_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&v, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&v_rcpt, false, true, &mut l3, &mut v_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&v_tok, false, true, &mut l5, &mut v_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l6, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+            assert_eq!(read_u64(&v_rcpt_dat, R_OFF_SHARES), 1_000_000_000);
+            victims.push((v, v_tok, v_tok_dat, v_rcpt, v_rcpt_dat));
+        }
+        assert_eq!(read_u64(&vault_dat, V_OFF_MANAGED_LIQUID_RAW), 5_000_001);
+
+        // 5. VaultAllocate MUST reject spending unsolicited SPL donations (`5_000_002 > managed_liquid 5_000_001`)!
+        {
+            let ix_alloc = build_vault_allocate_ix(now + 60, 5_000_002, VENUE_PACIFICA, 3, 0, 10_200, 23_000, 10_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l4, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l5, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            assert_eq!(
+                process_instruction(&h.program_id, &accts, &ix_alloc),
+                Err(ProgramError::Custom(ERR_INSUFFICIENT_LIQUIDITY))
+            );
+        }
+
+        // 6. Attacker withdraws 1_000 shares -> gets EXACT 1 wei back (ZERO stolen from donations or victims!)
+        {
+            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 1_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&attacker, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&attacker_rcpt, false, true, &mut l3, &mut attacker_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&attacker_tok, false, true, &mut l6, &mut attacker_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_wd).unwrap();
+            assert_eq!(read_spl_balance(&attacker_tok_dat), 10_000_000);
+        }
+
+        // 7. Every victim withdraws 1_000_000_000 shares -> recovers EXACT 1_000_000!
+        for (v, v_tok, mut v_tok_dat, v_rcpt, mut v_rcpt_dat) in victims {
+            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 1_000_000_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&v, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&v_rcpt, false, true, &mut l3, &mut v_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&v_tok, false, true, &mut l6, &mut v_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_wd).unwrap();
+            assert_eq!(read_spl_balance(&v_tok_dat), 1_000_000);
+        }
+        assert_eq!(read_u64(&vault_dat, V_OFF_MANAGED_LIQUID_RAW), 0);
+        assert_eq!(read_u64(&vault_dat, V_OFF_TOTAL_SHARES), 0);
+
+        // 8. 9-dec JitoSOL scaling: 18M JitoSOL (`18_000_000 * 10^9` raw lamports) round-trips cleanly without u64 overflow!
+        let jitosol_18m: u64 = 18_000_000u64 * 1_000_000_000u64;
+        let shares_18m = compute_deposit_shares(jitosol_18m, 0, 0, 0).unwrap();
+        assert_eq!(shares_18m, 18_000_000_000_000_000_000u64);
+        let payout_18m = compute_withdraw_payout(shares_18m, jitosol_18m, 0, 0, shares_18m).unwrap();
+        assert_eq!(payout_18m, jitosol_18m);
+
+        // 9. Multi-victim internal-offset inflation stress proof (10 consecutive victims):
+        //    Even if attacker somehow controlled internal assets = 1_000_001 with 1_000 shares,
+        //    after 10 victims deposit 1_000_000 each, attacker STILL loses ~50% of donated capital!
+        let mut assets = 1_000_001u64;
+        let mut total_shares = 1_000u64;
+        for _ in 0..10 {
+            let s = compute_deposit_shares(1_000_000, assets, 0, total_shares).unwrap();
+            assert!(s >= 1_900);
+            assets += 1_000_000;
+            total_shares += s;
+        }
+        let attacker_exit = compute_withdraw_payout(1_000, assets, 0, 0, total_shares).unwrap();
+        assert!(
+            attacker_exit < 550_000,
+            "Multi-victim attacker must lose capital (got {} vs 1_000_001 spent)",
+            attacker_exit
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // 17. HIGH-2: `0x15 VaultRealizeLoss` — Admin-Only, Pause Survival,
+    //     Pro-Rata Loss Socialization & Locked-Yield Clamping
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_high2_vault_realize_loss_socialization_pause_survival_and_locked_yield_clamping() {
+        let now = 1_796_130_000i64;
+        let _lock = with_mock_clock(now);
+        let mut h = Harness::new();
+        h.init_default().unwrap();
+        h.publish_fresh_checkpoint(now).unwrap();
+
+        let mint = Pubkey::new_from_array([0x31u8; 32]);
+        let (vault_pda, _) = derive_vault_pda(&h.program_id, &h.pda, &mint);
+        let vault_tok = Pubkey::new_from_array([0x32u8; 32]);
+        let venue_dest = Pubkey::new_from_array([0x33u8; 32]);
+        let alice = Pubkey::new_from_array([0x34u8; 32]);
+        let alice_tok = Pubkey::new_from_array([0x35u8; 32]);
+        let bob = Pubkey::new_from_array([0x36u8; 32]);
+        let bob_tok = Pubkey::new_from_array([0x37u8; 32]);
+        let (alice_rcpt, _) = derive_receipt_pda(&h.program_id, &vault_pda, &alice);
+        let (bob_rcpt, _) = derive_receipt_pda(&h.program_id, &vault_pda, &bob);
+
+        let mut mint_dat = make_spl_mint_bytes(6, true);
+        let mut vault_dat = vec![0u8; VAULT_STATE_LEN];
+        let mut vault_tok_dat = make_spl_token_acct_bytes(&mint, &vault_pda, 0, 1, 0, 0);
+        let mut venue_dest_dat = make_spl_token_acct_bytes(&mint, &h.operator, 500_000, 1, 0, 0);
+        let mut alice_tok_dat = make_spl_token_acct_bytes(&mint, &alice, 1_000_000, 1, 0, 0);
+        let mut bob_tok_dat = make_spl_token_acct_bytes(&mint, &bob, 1_000_000, 1, 0, 0);
+        let mut alice_rcpt_dat = vec![0u8; RECEIPT_STATE_LEN];
+        let mut bob_rcpt_dat = vec![0u8; RECEIPT_STATE_LEN];
+
+        let sys_owner = system_program::ID;
+        let spl_owner = SPL_TOKEN_PROGRAM_ID;
+        let sv_owner = sysvar::ID;
+
+        // InitVault (vesting = 100s) + Alice & Bob deposit 1_000_000 each
+        {
+            let ix = build_init_vault_ix(now + 60, 2_000_000, 100);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6) = (1, 1, 1, 1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, false, &mut l4, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, false, &mut l5, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l6, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+        }
+        for (u, ut, utd, ur, urd) in [
+            (alice, alice_tok, &mut alice_tok_dat, alice_rcpt, &mut alice_rcpt_dat),
+            (bob, bob_tok, &mut bob_tok_dat, bob_rcpt, &mut bob_rcpt_dat),
+        ] {
+            let ix = build_u64_ix(IX_VAULT_DEPOSIT, now + 60, 1_000_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&u, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&ur, false, true, &mut l3, urd, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&ut, false, true, &mut l5, utd, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l6, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+        }
+
+        // Allocate 800_000 to venue
+        {
+            let ix_alloc = build_vault_allocate_ix(now + 60, 800_000, VENUE_PACIFICA, 3, 0, 10_200, 23_000, 10_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l4, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l5, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_alloc).unwrap();
+        }
+
+        // Pause Guardian -> `0x15 VaultRealizeLoss` enforces admin-only, non-zero, <= allocated, no durable nonce, AND works while paused!
+        h.invoke_as(true, true, &sysvar::instructions::ID, None, &build_ts_only_ix(IX_EMERGENCY_PAUSE, now + 60)).unwrap();
+        {
+            // Operator rejected -> ERR_UNAUTHORIZED (6006)
+            let ix = build_u64_ix(IX_VAULT_REALIZE_LOSS, now + 60, 200_000);
+            let (mut l0, mut l1, mut l2, mut l3) = (1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l3, &mut sv, &sv_owner, false, 0),
+            ];
+            assert_eq!(
+                process_instruction(&h.program_id, &accts, &ix),
+                Err(ProgramError::Custom(ERR_UNAUTHORIZED))
+            );
+        }
+        {
+            // Admin: durable nonce rejected (6003), 0 rejected (6032), > allocated rejected (6033), 200_000 SUCCEEDS while paused!
+            let ix_zero = build_u64_ix(IX_VAULT_REALIZE_LOSS, now + 60, 0);
+            let ix_over = build_u64_ix(IX_VAULT_REALIZE_LOSS, now + 60, 800_001);
+            let ix_ok = build_u64_ix(IX_VAULT_REALIZE_LOSS, now + 60, 200_000);
+            let mut adv_sv = build_sysvar_ix_bytes(&[
+                (&system_program::ID, &SYSTEM_ADVANCE_NONCE_DISC),
+                (&h.program_id, &ix_ok),
+            ]);
+            let (mut l0, mut l1, mut l2, mut l3) = (1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let accts_nonce = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l3, &mut adv_sv, &sv_owner, false, 0),
+            ];
+            assert_eq!(
+                process_instruction(&h.program_id, &accts_nonce, &ix_ok),
+                Err(ProgramError::Custom(ERR_DURABLE_NONCE_FORBIDDEN))
+            );
+
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l3, &mut sv, &sv_owner, false, 0),
+            ];
+            assert_eq!(
+                process_instruction(&h.program_id, &accts, &ix_zero),
+                Err(ProgramError::Custom(ERR_ZERO_AMOUNT))
+            );
+            assert_eq!(
+                process_instruction(&h.program_id, &accts, &ix_over),
+                Err(ProgramError::Custom(ERR_LOSS_EXCEEDS_ALLOCATED))
+            );
+            process_instruction(&h.program_id, &accts, &ix_ok).unwrap();
+            assert_eq!(read_u64(&vault_dat, V_OFF_ALLOCATED_RAW), 600_000);
+        }
+
+        // Return remaining 600_000 principal while paused -> Alice & Bob withdraw pro-rata (~900_000 each)!
+        {
+            let ix_ret = build_u64_ix(IX_VAULT_RETURN, now + 60, 600_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l4, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_ret).unwrap();
+            assert_eq!(read_u64(&vault_dat, V_OFF_ALLOCATED_RAW), 0);
+            assert_eq!(read_u64(&vault_dat, V_OFF_MANAGED_LIQUID_RAW), 1_800_000);
+        }
+        for (u, ut, utd, ur, urd) in [
+            (alice, alice_tok, &mut alice_tok_dat, alice_rcpt, &mut alice_rcpt_dat),
+            (bob, bob_tok, &mut bob_tok_dat, bob_rcpt, &mut bob_rcpt_dat),
+        ] {
+            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 1_000_000_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&u, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&ur, false, true, &mut l3, urd, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&ut, false, true, &mut l6, utd, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_wd).unwrap();
+            let bal = read_spl_balance(utd);
+            assert!(
+                (899_999..=900_000).contains(&bal),
+                "Expected 50/50 pro-rata loss socialization (~900k), got {}",
+                bal
+            );
+        }
+
+        // Locked-yield clamping cases under `0x15 VaultRealizeLoss`:
+        // Setup synthetic vault state: managed_liquid=100_000, allocated=900_000, locked_yield=200_000 at t=now (vesting=100s)
+        write_u64(&mut vault_dat, V_OFF_MANAGED_LIQUID_RAW, 100_000);
+        write_u64(&mut vault_dat, V_OFF_ALLOCATED_RAW, 900_000);
+        write_u64(&mut vault_dat, V_OFF_LOCKED_YIELD_RAW, 200_000);
+        write_i64(&mut vault_dat, V_OFF_YIELD_LOCK_TS, now);
+
+        // Case A at t = now + 20 (cur_locked = 160_000): small loss 100_000 -> new_total = 900_000 > 160_000 -> preserves schedule (no double-decay!)
+        set_clock_ts(now + 20);
+        {
+            let ix = build_u64_ix(IX_VAULT_REALIZE_LOSS, now + 80, 100_000);
+            let (mut l0, mut l1, mut l2, mut l3) = (1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l3, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+            assert_eq!(read_u64(&vault_dat, V_OFF_ALLOCATED_RAW), 800_000);
+            assert_eq!(read_u64(&vault_dat, V_OFF_LOCKED_YIELD_RAW), 200_000);
+            assert_eq!(read_i64(&vault_dat, V_OFF_YIELD_LOCK_TS), now);
+        }
+
+        // Case B at t = now + 20 (cur_locked = 160_000): huge loss 750_000 -> new_total = 150_000 < 160_000
+        // Clamps active locked yield to EXACT 150_000 at `now + 20` WITHOUT extending the original deadline (`now + 100`)!
+        {
+            let ix = build_u64_ix(IX_VAULT_REALIZE_LOSS, now + 80, 750_000);
+            let (mut l0, mut l1, mut l2, mut l3) = (1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l3, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+            assert_eq!(read_u64(&vault_dat, V_OFF_ALLOCATED_RAW), 50_000);
+            let new_locked = read_u64(&vault_dat, V_OFF_LOCKED_YIELD_RAW);
+            let new_ts = read_i64(&vault_dat, V_OFF_YIELD_LOCK_TS);
+            assert_eq!(new_locked, 187_500);
+            assert_eq!(new_ts, now, "Realized-loss clamp must NEVER extend yield_lock_ts!");
+            assert_eq!(current_locked_yield(new_locked, new_ts, 100, now + 20), 150_000);
+            assert_eq!(current_locked_yield(new_locked, new_ts, 100, now + 60), 75_000);
+            assert_eq!(current_locked_yield(new_locked, new_ts, 100, now + 100), 0);
+        }
+
+        // Case C: 100% wipeout (managed_liquid=0, allocated=50_000, loss=50_000) -> locked_yield_raw=0, yield_lock_ts=0
+        write_u64(&mut vault_dat, V_OFF_MANAGED_LIQUID_RAW, 0);
+        {
+            let ix = build_u64_ix(IX_VAULT_REALIZE_LOSS, now + 80, 50_000);
+            let (mut l0, mut l1, mut l2, mut l3) = (1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l3, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+            assert_eq!(read_u64(&vault_dat, V_OFF_ALLOCATED_RAW), 0);
+            assert_eq!(read_u64(&vault_dat, V_OFF_LOCKED_YIELD_RAW), 0);
+            assert_eq!(read_i64(&vault_dat, V_OFF_YIELD_LOCK_TS), 0);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 18. HIGH-3: Full LP Exit Blocked While `allocated_raw > 0` or `locked_yield > 0`
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_high3_full_exit_blocked_when_allocated_or_locked_yield_nonzero() {
+        let now = 1_796_130_000i64;
+        let _lock = with_mock_clock(now);
+        let mut h = Harness::new();
+        h.init_default().unwrap();
+        h.publish_fresh_checkpoint(now).unwrap();
+
+        let mint = Pubkey::new_from_array([0x21u8; 32]);
+        let (vault_pda, _) = derive_vault_pda(&h.program_id, &h.pda, &mint);
+        let vault_tok = Pubkey::new_from_array([0x22u8; 32]);
+        let venue_dest = Pubkey::new_from_array([0x23u8; 32]);
+        let alice = Pubkey::new_from_array([0x24u8; 32]);
+        let alice_tok = Pubkey::new_from_array([0x25u8; 32]);
+        let (alice_rcpt, _) = derive_receipt_pda(&h.program_id, &vault_pda, &alice);
+
+        let mut mint_dat = make_spl_mint_bytes(6, true);
+        let mut vault_dat = vec![0u8; VAULT_STATE_LEN];
+        let mut vault_tok_dat = make_spl_token_acct_bytes(&mint, &vault_pda, 0, 1, 0, 0);
+        let mut venue_dest_dat = make_spl_token_acct_bytes(&mint, &h.operator, 500_000, 1, 0, 0);
+        let mut alice_tok_dat = make_spl_token_acct_bytes(&mint, &alice, 2_000_000, 1, 0, 0);
+        let mut alice_rcpt_dat = vec![0u8; RECEIPT_STATE_LEN];
+
+        let sys_owner = system_program::ID;
+        let spl_owner = SPL_TOKEN_PROGRAM_ID;
+        let sv_owner = sysvar::ID;
+
+        // InitVault (vesting = 1_000s), Alice deposits 1_000_000, return +200_000 yield, allocate 100_000
+        // State: managed_liquid = 1_100_000, allocated = 100_000, locked_yield = 200_000 -> vested = 1_000_000 <= liquid!
+        {
+            let ix = build_init_vault_ix(now + 60, 1_000_000, 1_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6) = (1, 1, 1, 1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, false, &mut l4, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, false, &mut l5, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l6, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+        }
+        {
+            let ix = build_u64_ix(IX_VAULT_DEPOSIT, now + 60, 1_000_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&alice, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&alice_rcpt, false, true, &mut l3, &mut alice_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&alice_tok, false, true, &mut l5, &mut alice_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l6, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+        }
+        {
+            let ix_ret = build_u64_ix(IX_VAULT_RETURN, now + 60, 200_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l4, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_ret).unwrap();
+        }
+        {
+            let ix_alloc = build_vault_allocate_ix(now + 60, 100_000, VENUE_PACIFICA, 3, 0, 10_200, 23_000, 10_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l4, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l5, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_alloc).unwrap();
+        }
+
+        // 1. Full exit (1_000_000_000 == total_shares) blocked with `6026` even though vested payout (1M) <= liquid (1.1M)!
+        {
+            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 1_000_000_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&alice, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&alice_rcpt, false, true, &mut l3, &mut alice_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&alice_tok, false, true, &mut l6, &mut alice_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            assert_eq!(
+                process_instruction(&h.program_id, &accts, &ix_wd),
+                Err(ProgramError::Custom(ERR_INSUFFICIENT_LIQUIDITY))
+            );
+            assert_eq!(read_u64(&alice_rcpt_dat, R_OFF_SHARES), 1_000_000_000);
+        }
+
+        // 2. Return 100_000 principal (`allocated_raw == 0`, `locked_yield == 200_000 > 0`):
+        //    Full exit is STILL blocked (`6026`), while partial exit succeeds!
+        {
+            let ix_ret = build_u64_ix(IX_VAULT_RETURN, now + 60, 100_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l4, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_ret).unwrap();
+            assert_eq!(read_u64(&vault_dat, V_OFF_ALLOCATED_RAW), 0);
+        }
+        {
+            let ix_full = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 1_000_000_000);
+            let ix_part = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 500_000_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&alice, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&alice_rcpt, false, true, &mut l3, &mut alice_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&alice_tok, false, true, &mut l6, &mut alice_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            assert_eq!(
+                process_instruction(&h.program_id, &accts, &ix_full),
+                Err(ProgramError::Custom(ERR_INSUFFICIENT_LIQUIDITY))
+            );
+            process_instruction(&h.program_id, &accts, &ix_part).unwrap();
+            assert_eq!(read_u64(&alice_rcpt_dat, R_OFF_SHARES), 500_000_000);
+            assert_eq!(read_spl_balance(&alice_tok_dat), 1_500_000);
+        }
+
+        // 3. Advance past yield_vesting_secs (locked_yield == 0, allocated_raw == 0) -> full exit SUCCEEDS!
+        set_clock_ts(now + 1_000);
+        {
+            let ix_full = build_u64_ix(IX_VAULT_WITHDRAW, now + 1_060, 500_000_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&alice, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&alice_rcpt, false, true, &mut l3, &mut alice_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&alice_tok, false, true, &mut l6, &mut alice_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_full).unwrap();
+            assert_eq!(read_u64(&vault_dat, V_OFF_TOTAL_SHARES), 0);
+            let bal = read_spl_balance(&alice_tok_dat);
+            assert!(
+                (2_199_998..=2_200_000).contains(&bal),
+                "Alice must capture full +200k vested yield, got {}",
+                bal
+            );
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 19. MEDIUM-1: Asymmetric Linear Yield Vesting Blocks BOTH Front-Run and
+    //     Back-Run JIT Sandwiches + `current_locked_yield` Ceiling Boundaries
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_medium1_asymmetric_linear_yield_vesting_blocks_front_and_back_run_jit_sandwich() {
+        // Unit boundary checks for `current_locked_yield`
+        assert_eq!(current_locked_yield(0, 1000, 100, 1050), 0);
+        assert_eq!(current_locked_yield(500, 1000, 0, 1050), 0);
+        assert_eq!(current_locked_yield(500, 1000, 100, 1000), 500);
+        assert_eq!(current_locked_yield(500, 1000, 100, 995), 500); // backward clock skew fail-safe!
+        assert_eq!(current_locked_yield(101, 1000, 10, 1003), 71); // ceil(101 * 7 / 10) == 71!
+        assert_eq!(current_locked_yield(101, 1000, 10, 1009), 11); // ceil(101 * 1 / 10) == 11!
+        assert_eq!(current_locked_yield(101, 1000, 10, 1010), 0);
+        assert_eq!(current_locked_yield(u64::MAX, 1000, u64::MAX, 1001), u64::MAX - 1);
+
+        let now = 1_796_130_000i64;
+        let _lock = with_mock_clock(now);
+        let mut h = Harness::new();
+        h.init_default().unwrap();
+
+        let sys_owner = system_program::ID;
+        let spl_owner = SPL_TOKEN_PROGRAM_ID;
+        let sv_owner = sysvar::ID;
+
+        // --- Scenario A: Front-Run JIT Sandwich Blocked ---
+        let mint_a = Pubkey::new_from_array([0xA8u8; 32]);
+        let (vault_a, _) = derive_vault_pda(&h.program_id, &h.pda, &mint_a);
+        let vault_tok_a = Pubkey::new_from_array([0xA9u8; 32]);
+        let venue_a = Pubkey::new_from_array([0xAAu8; 32]);
+        let alice = Pubkey::new_from_array([0xABu8; 32]);
+        let alice_tok = Pubkey::new_from_array([0xACu8; 32]);
+        let jit = Pubkey::new_from_array([0xADu8; 32]);
+        let jit_tok = Pubkey::new_from_array([0xAEu8; 32]);
+        let (alice_rcpt, _) = derive_receipt_pda(&h.program_id, &vault_a, &alice);
+        let (jit_rcpt, _) = derive_receipt_pda(&h.program_id, &vault_a, &jit);
+
+        let mut mint_a_dat = make_spl_mint_bytes(6, true);
+        let mut vault_a_dat = vec![0u8; VAULT_STATE_LEN];
+        let mut vault_tok_a_dat = make_spl_token_acct_bytes(&mint_a, &vault_a, 0, 1, 0, 0);
+        let mut venue_a_dat = make_spl_token_acct_bytes(&mint_a, &h.operator, 1_000_000, 1, 0, 0);
+        let mut alice_tok_dat = make_spl_token_acct_bytes(&mint_a, &alice, 1_000_000, 1, 0, 0);
+        let mut jit_tok_dat = make_spl_token_acct_bytes(&mint_a, &jit, 9_000_000, 1, 0, 0);
+        let mut alice_rcpt_dat = vec![0u8; RECEIPT_STATE_LEN];
+        let mut jit_rcpt_dat = vec![0u8; RECEIPT_STATE_LEN];
+
+        // InitVault with 86_400s vesting
+        {
+            let ix = build_init_vault_ix(now + 60, 10_000_000, 86_400);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6) = (1, 1, 1, 1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_a, false, true, &mut l2, &mut vault_a_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint_a, false, false, &mut l3, &mut mint_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok_a, false, false, &mut l4, &mut vault_tok_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_a, false, false, &mut l5, &mut venue_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l6, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+        }
+        // Alice deposits 1M; JIT front-runner deposits 9M right before VaultReturn(+200k)!
+        for (u, ut, utd, ur, urd, amt) in [
+            (alice, alice_tok, &mut alice_tok_dat, alice_rcpt, &mut alice_rcpt_dat, 1_000_000u64),
+            (jit, jit_tok, &mut jit_tok_dat, jit_rcpt, &mut jit_rcpt_dat, 9_000_000u64),
+        ] {
+            let ix = build_u64_ix(IX_VAULT_DEPOSIT, now + 60, amt);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&u, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_a, false, true, &mut l2, &mut vault_a_dat, &h.program_id, false, 0),
+                AccountInfo::new(&ur, false, true, &mut l3, urd, &h.program_id, false, 0),
+                AccountInfo::new(&mint_a, false, false, &mut l4, &mut mint_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&ut, false, true, &mut l5, utd, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok_a, false, true, &mut l6, &mut vault_tok_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+        }
+        // VaultReturn(+200k yield) locks 200k over 86_400s
+        {
+            let ix_ret = build_u64_ix(IX_VAULT_RETURN, now + 60, 200_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_a, false, true, &mut l2, &mut vault_a_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint_a, false, false, &mut l3, &mut mint_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_a, false, true, &mut l4, &mut venue_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok_a, false, true, &mut l5, &mut vault_tok_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_ret).unwrap();
+            assert_eq!(read_u64(&vault_a_dat, V_OFF_LOCKED_YIELD_RAW), 200_000);
+            assert_eq!(read_i64(&vault_a_dat, V_OFF_YIELD_LOCK_TS), now);
+        }
+        // Front-runner immediately exits at same second `now` -> gets ZERO yield (exact 9_000_000)!
+        {
+            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 9_000_000_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&jit, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_a, false, true, &mut l2, &mut vault_a_dat, &h.program_id, false, 0),
+                AccountInfo::new(&jit_rcpt, false, true, &mut l3, &mut jit_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint_a, false, false, &mut l4, &mut mint_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok_a, false, true, &mut l5, &mut vault_tok_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&jit_tok, false, true, &mut l6, &mut jit_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_wd).unwrap();
+            assert_eq!(read_spl_balance(&jit_tok_dat), 9_000_000, "Front-run JIT must steal 0 yield!");
+        }
+        // Second VaultReturn(+50_000) halfway through vesting (`now + 43_200`) stacks `prev_locked (100k) + 50k = 150k`!
+        set_clock_ts(now + 43_200);
+        {
+            let ix_ret2 = build_u64_ix(IX_VAULT_RETURN, now + 43_260, 50_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_a, false, true, &mut l2, &mut vault_a_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint_a, false, false, &mut l3, &mut mint_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_a, false, true, &mut l4, &mut venue_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok_a, false, true, &mut l5, &mut vault_tok_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_ret2).unwrap();
+            assert_eq!(read_u64(&vault_a_dat, V_OFF_LOCKED_YIELD_RAW), 150_000);
+            assert_eq!(read_i64(&vault_a_dat, V_OFF_YIELD_LOCK_TS), now + 43_200);
+        }
+
+        // --- Scenario B: Back-Run JIT Sandwich Blocked (`full_assets` deposit pricing!) ---
+        // JIT tries to back-run at `now + 43_201` by depositing 1_250_000 while 150k is still unvested!
+        // Because `VaultDeposit` prices against `full_assets = 1_250_000` (INCLUDING locked yield),
+        // JIT pays full post-yield NAV and steals ZERO yield from Alice even after waiting full vesting!
+        set_clock_ts(now + 43_201);
+        {
+            let ix = build_u64_ix(IX_VAULT_DEPOSIT, now + 43_261, 1_250_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&jit, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_a, false, true, &mut l2, &mut vault_a_dat, &h.program_id, false, 0),
+                AccountInfo::new(&jit_rcpt, false, true, &mut l3, &mut jit_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint_a, false, false, &mut l4, &mut mint_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&jit_tok, false, true, &mut l5, &mut jit_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok_a, false, true, &mut l6, &mut vault_tok_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+        }
+        // Advance past full vesting (`now + 43_200 + 86_400`) -> JIT withdraws <= 1_250_000 (0 profit), Alice captures full +250_000!
+        let fully_vested_ts = now + 43_200 + 86_400;
+        set_clock_ts(fully_vested_ts);
+        let jit_shares = read_u64(&jit_rcpt_dat, R_OFF_SHARES);
+        {
+            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, fully_vested_ts + 60, jit_shares);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&jit, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_a, false, true, &mut l2, &mut vault_a_dat, &h.program_id, false, 0),
+                AccountInfo::new(&jit_rcpt, false, true, &mut l3, &mut jit_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint_a, false, false, &mut l4, &mut mint_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok_a, false, true, &mut l5, &mut vault_tok_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&jit_tok, false, true, &mut l6, &mut jit_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_wd).unwrap();
+            assert!(
+                read_spl_balance(&jit_tok_dat) <= 9_000_000,
+                "Back-run JIT must steal 0 yield (got final bal {})",
+                read_spl_balance(&jit_tok_dat)
+            );
+        }
+        {
+            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, fully_vested_ts + 60, 1_000_000_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&alice, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_a, false, true, &mut l2, &mut vault_a_dat, &h.program_id, false, 0),
+                AccountInfo::new(&alice_rcpt, false, true, &mut l3, &mut alice_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint_a, false, false, &mut l4, &mut mint_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok_a, false, true, &mut l5, &mut vault_tok_a_dat, &spl_owner, false, 0),
+                AccountInfo::new(&alice_tok, false, true, &mut l6, &mut alice_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_wd).unwrap();
+            let alice_bal = read_spl_balance(&alice_tok_dat);
+            assert!(
+                (1_249_998..=1_250_000).contains(&alice_bal),
+                "Honest LP Alice must claim full +250k yield, got {}",
+                alice_bal
+            );
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 20. MEDIUM-2: `0x22 ResolveMarket` Admin-Only + `target_carry_bps` Consistency
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_medium2_resolve_market_admin_only_and_target_carry_consistency() {
+        let now = 1_796_130_000i64;
+        let _lock = with_mock_clock(now);
+        let mut h = Harness::new();
+        h.init_default().unwrap();
+
+        let mint = Pubkey::new_from_array([0xB0u8; 32]);
+        let mut mint_dat = make_spl_mint_bytes(6, true);
+        let sys_owner = system_program::ID;
+        let spl_owner = SPL_TOKEN_PROGRAM_ID;
+        let sv_owner = sysvar::ID;
+
+        // Create 3 markets with negative target_carry_bps = -50
+        let mut make_market = |h: &mut Harness, id: u64, target: i64| -> (Pubkey, Vec<u8>) {
+            let (m_pda, _) = derive_market_pda(&h.program_id, &h.pda, id);
+            let escrow = Pubkey::new_from_array([0xB1u8.wrapping_add(id as u8); 32]);
+            let mut m_dat = vec![0u8; MARKET_STATE_LEN];
+            let mut esc_dat = make_spl_token_acct_bytes(&mint, &m_pda, 0, 1, 0, 0);
+            let ix = build_create_market_ix(now + 60, id, now + 100, now + 100, target, [id as u8; 32]);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5) = (1, 1, 1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&m_pda, false, true, &mut l2, &mut m_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&escrow, false, false, &mut l4, &mut esc_dat, &spl_owner, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l5, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+            (m_pda, m_dat)
+        };
+
+        let (m1, mut m1_dat) = make_market(&mut h, 101, -50);
+        let (m2, mut m2_dat) = make_market(&mut h, 102, -50);
+        let (m3, mut m3_dat) = make_market(&mut h, 103, 409);
+
+        set_clock_ts(now + 100);
+
+        // 1. Active (non-revoked!) operator CANNOT resolve market -> ERR_UNAUTHORIZED (6006)!
+        {
+            let ix = build_resolve_market_ix(now + 160, OUTCOME_YES, -50);
+            let (mut l0, mut l1, mut l2, mut l3) = (1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&m1, false, true, &mut l2, &mut m1_dat, &h.program_id, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l3, &mut sv, &sv_owner, false, 0),
+            ];
+            assert_eq!(
+                process_instruction(&h.program_id, &accts, &ix),
+                Err(ProgramError::Custom(ERR_UNAUTHORIZED))
+            );
+        }
+
+        // 2. Contradictory outcome vs `target_carry_bps` (-50) rejected with `InvalidArgument`;
+        //    exact boundary `realized == -50` succeeds for `OUTCOME_YES`!
+        {
+            let ix_bad_yes = build_resolve_market_ix(now + 160, OUTCOME_YES, -51);
+            let ix_bad_no = build_resolve_market_ix(now + 160, OUTCOME_NO, -50);
+            let ix_ok_yes = build_resolve_market_ix(now + 160, OUTCOME_YES, -50);
+            let (mut l0, mut l1, mut l2, mut l3) = (1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&m1, false, true, &mut l2, &mut m1_dat, &h.program_id, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l3, &mut sv, &sv_owner, false, 0),
+            ];
+            assert_eq!(
+                process_instruction(&h.program_id, &accts, &ix_bad_yes),
+                Err(ProgramError::InvalidArgument)
+            );
+            assert_eq!(
+                process_instruction(&h.program_id, &accts, &ix_bad_no),
+                Err(ProgramError::InvalidArgument)
+            );
+            process_instruction(&h.program_id, &accts, &ix_ok_yes).unwrap();
+            assert_eq!(m1_dat[M_OFF_OUTCOME], OUTCOME_YES);
+        }
+
+        // 3. Exact boundary `realized == -51 < -50` succeeds for `OUTCOME_NO`!
+        {
+            let ix_ok_no = build_resolve_market_ix(now + 160, OUTCOME_NO, -51);
+            let (mut l0, mut l1, mut l2, mut l3) = (1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&m2, false, true, &mut l2, &mut m2_dat, &h.program_id, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l3, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_ok_no).unwrap();
+            assert_eq!(m2_dat[M_OFF_OUTCOME], OUTCOME_NO);
+        }
+
+        // 4. `OUTCOME_INVALID` accepts any `realized_carry_bps` (e.g. `i64::MIN`)!
+        {
+            let ix_inv = build_resolve_market_ix(now + 160, OUTCOME_INVALID, i64::MIN);
+            let (mut l0, mut l1, mut l2, mut l3) = (1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&m3, false, true, &mut l2, &mut m3_dat, &h.program_id, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l3, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_inv).unwrap();
+            assert_eq!(m3_dat[M_OFF_OUTCOME], OUTCOME_INVALID);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 21. MEDIUM-3: `strict_custodial` Allows Delegated/Close-Auth User & Venue
+    //     ATAs While Strictly Blocking Delegated Custodial Vault/Escrow Accounts
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_medium3_strict_custodial_allows_delegated_user_atas_and_blocks_delegated_vault_escrow() {
+        let now = 1_796_130_000i64;
+        let _lock = with_mock_clock(now);
+        let mut h = Harness::new();
+        h.init_default().unwrap();
+        h.publish_fresh_checkpoint(now).unwrap();
+
+        let mint = Pubkey::new_from_array([0x11u8; 32]);
+        let (vault_pda, _) = derive_vault_pda(&h.program_id, &h.pda, &mint);
+        let vault_tok = Pubkey::new_from_array([0x12u8; 32]);
+        let venue_dest = Pubkey::new_from_array([0x13u8; 32]);
+        let user = Pubkey::new_from_array([0x14u8; 32]);
+        let user_tok = Pubkey::new_from_array([0x15u8; 32]);
+        let (user_rcpt, _) = derive_receipt_pda(&h.program_id, &vault_pda, &user);
+
+        let (m_pda, _) = derive_market_pda(&h.program_id, &h.pda, 77);
+        let m_escrow = Pubkey::new_from_array([0x16u8; 32]);
+        let (u_pos, _) = derive_position_pda(&h.program_id, &m_pda, &user);
+
+        let mut mint_dat = make_spl_mint_bytes(6, true);
+        let mut vault_dat = vec![0u8; VAULT_STATE_LEN];
+        let mut vault_tok_dat = make_spl_token_acct_bytes(&mint, &vault_pda, 0, 1, 0, 0);
+        // External venue_dest & user_tok have BOTH delegate_option=1, delegated_amount=500, and close_authority=1!
+        let mut venue_dest_dat = make_spl_token_acct_bytes(&mint, &h.operator, 500_000, 1, 1, 1);
+        write_u64(&mut venue_dest_dat, 121, 500);
+        let mut user_tok_dat = make_spl_token_acct_bytes(&mint, &user, 2_000_000, 1, 1, 1);
+        write_u64(&mut user_tok_dat, 121, 500);
+        let mut user_rcpt_dat = vec![0u8; RECEIPT_STATE_LEN];
+
+        let mut m_dat = vec![0u8; MARKET_STATE_LEN];
+        let mut m_escrow_dat = make_spl_token_acct_bytes(&mint, &m_pda, 0, 1, 0, 0);
+        let mut u_pos_dat = vec![0u8; POSITION_STATE_LEN];
+
+        let sys_owner = system_program::ID;
+        let spl_owner = SPL_TOKEN_PROGRAM_ID;
+        let sv_owner = sysvar::ID;
+
+        // 1. Delegated `vault_token_acct` rejected in InitVault (`6025`), while delegated `allowed_venue_dest` SUCCEEDS!
+        {
+            let ix = build_init_vault_ix(now + 60, 1_000_000, 0);
+            let mut bad_vault_tok = make_spl_token_acct_bytes(&mint, &vault_pda, 0, 1, 1, 0);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6) = (1, 1, 1, 1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let bad_accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, false, &mut l4, &mut bad_vault_tok, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, false, &mut l5, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l6, &mut sv, &sv_owner, false, 0),
+            ];
+            assert_eq!(
+                process_instruction(&h.program_id, &bad_accts, &ix),
+                Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT))
+            );
+
+            let ok_accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, false, &mut l4, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, false, &mut l5, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l6, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &ok_accts, &ix).unwrap();
+        }
+
+        // 2. Delegated user ATA succeeds across VaultDeposit -> VaultAllocate -> VaultReturn -> VaultWithdraw!
+        {
+            let ix = build_u64_ix(IX_VAULT_DEPOSIT, now + 60, 500_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&user, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&user_rcpt, false, true, &mut l3, &mut user_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&user_tok, false, true, &mut l5, &mut user_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l6, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+        }
+        {
+            let ix_alloc = build_vault_allocate_ix(now + 60, 200_000, VENUE_PACIFICA, 3, 0, 10_200, 23_000, 10_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l4, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l5, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_alloc).unwrap();
+        }
+        {
+            let ix_ret = build_u64_ix(IX_VAULT_RETURN, now + 60, 200_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l4, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_ret).unwrap();
+        }
+        {
+            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, now + 60, 500_000_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&user, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&user_rcpt, false, true, &mut l3, &mut user_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&user_tok, false, true, &mut l6, &mut user_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_wd).unwrap();
+            assert_eq!(read_spl_balance(&user_tok_dat), 2_000_000);
+        }
+
+        // 3. Delegated `escrow_token_acct` rejected (`6025`), while delegated `bettor_token_acct` succeeds in PlaceBet & ClaimPayout!
+        {
+            let ix = build_create_market_ix(now + 60, 77, now + 100, now + 100, 400, [0x77u8; 32]);
+            let mut bad_esc = make_spl_token_acct_bytes(&mint, &m_pda, 0, 1, 0, 1);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5) = (1, 1, 1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let bad_accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&m_pda, false, true, &mut l2, &mut m_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&m_escrow, false, false, &mut l4, &mut bad_esc, &spl_owner, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l5, &mut sv, &sv_owner, false, 0),
+            ];
+            assert_eq!(
+                process_instruction(&h.program_id, &bad_accts, &ix),
+                Err(ProgramError::Custom(ERR_INVALID_TOKEN_ACCOUNT))
+            );
+
+            let ok_accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&m_pda, false, true, &mut l2, &mut m_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&m_escrow, false, false, &mut l4, &mut m_escrow_dat, &spl_owner, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l5, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &ok_accts, &ix).unwrap();
+        }
+        {
+            let ix_bet = build_place_bet_ix(now + 60, SIDE_YES, 250_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&user, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&m_pda, false, true, &mut l2, &mut m_dat, &h.program_id, false, 0),
+                AccountInfo::new(&u_pos, false, true, &mut l3, &mut u_pos_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&user_tok, false, true, &mut l5, &mut user_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&m_escrow, false, true, &mut l6, &mut m_escrow_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_bet).unwrap();
+        }
+        set_clock_ts(now + 100);
+        {
+            let ix_res = build_resolve_market_ix(now + 160, OUTCOME_YES, 400);
+            let (mut l0, mut l1, mut l2, mut l3) = (1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&m_pda, false, true, &mut l2, &mut m_dat, &h.program_id, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l3, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_res).unwrap();
+        }
+        {
+            let ix_claim = build_ts_only_ix(IX_CLAIM_PAYOUT, now + 160);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&user, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&m_pda, false, true, &mut l2, &mut m_dat, &h.program_id, false, 0),
+                AccountInfo::new(&u_pos, false, true, &mut l3, &mut u_pos_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&m_escrow, false, true, &mut l5, &mut m_escrow_dat, &spl_owner, false, 0),
+                AccountInfo::new(&user_tok, false, true, &mut l6, &mut user_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_claim).unwrap();
+            assert_eq!(read_spl_balance(&user_tok_dat), 2_000_000);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 22. LOW-1 (`RevokeOperator` Clears Matching `pending_admin`) &
+    //     LOW-3 (`realized_yield_raw.saturating_add`)
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_low1_revoke_operator_clears_matching_pending_admin_and_low3_saturating_yield_counter() {
+        let now = 1_796_130_000i64;
+        let _lock = with_mock_clock(now);
+
+        // LOW-1A: pending_admin == revoked operator -> BOTH pending_admin & eta cleared!
+        let mut h = Harness::new();
+        h.init_default().unwrap();
+        h.invoke_as(
+            false,
+            true,
+            &sysvar::instructions::ID,
+            None,
+            &build_propose_admin_transfer_ix(now + 60, h.operator.to_bytes()),
+        )
+        .unwrap();
+        let eta = read_i64(&h.pda_data, OFF_PENDING_ADMIN_ETA);
+        assert!(eta > now);
+        assert_eq!(&h.pda_data[OFF_PENDING_ADMIN..OFF_PENDING_ADMIN + 32], h.operator.as_ref());
+
+        h.invoke_as(
+            false,
+            true,
+            &sysvar::instructions::ID,
+            None,
+            &build_ts_only_ix(IX_REVOKE_OPERATOR, now + 60),
+        )
+        .unwrap();
+        assert_eq!(&h.pda_data[OFF_OPERATOR..OFF_OPERATOR + 32], &[0u8; 32]);
+        assert_eq!(&h.pda_data[OFF_PENDING_ADMIN..OFF_PENDING_ADMIN + 32], &[0u8; 32]);
+        assert_eq!(read_i64(&h.pda_data, OFF_PENDING_ADMIN_ETA), 0);
+
+        // Even after timelock matures, revoked operator cannot accept admin transfer (`6010`)!
+        set_clock_ts(eta);
+        assert_eq!(
+            h.invoke_with_signer(
+                &h.operator.clone(),
+                true,
+                &sysvar::instructions::ID,
+                None,
+                &build_ts_only_ix(IX_ACCEPT_ADMIN_TRANSFER, eta + 60),
+            ),
+            Err(ProgramError::Custom(ERR_NO_PENDING_PROPOSAL))
+        );
+
+        // LOW-1B: pending_admin != revoked operator -> unrelated pending_admin PRESERVED!
+        set_clock_ts(now);
+        let mut h2 = Harness::new();
+        h2.init_default().unwrap();
+        let other_admin = Pubkey::new_from_array([0xDDu8; 32]);
+        h2.invoke_as(
+            false,
+            true,
+            &sysvar::instructions::ID,
+            None,
+            &build_propose_admin_transfer_ix(now + 60, other_admin.to_bytes()),
+        )
+        .unwrap();
+        h2.invoke_as(
+            false,
+            true,
+            &sysvar::instructions::ID,
+            None,
+            &build_ts_only_ix(IX_REVOKE_OPERATOR, now + 60),
+        )
+        .unwrap();
+        assert_eq!(&h2.pda_data[OFF_PENDING_ADMIN..OFF_PENDING_ADMIN + 32], other_admin.as_ref());
+        assert!(read_i64(&h2.pda_data, OFF_PENDING_ADMIN_ETA) > now);
+
+        // LOW-3: `realized_yield_raw` saturates at `u64::MAX` instead of DoS-ing `0x13 VaultReturn`!
+        let mint = Pubkey::new_from_array([0xDEu8; 32]);
+        let (vault_pda, _) = derive_vault_pda(&h2.program_id, &h2.pda, &mint);
+        let vault_tok = Pubkey::new_from_array([0xDFu8; 32]);
+        let venue_dest = Pubkey::new_from_array([0xE4u8; 32]);
+        let lp = Pubkey::new_from_array([0xE5u8; 32]);
+        let lp_tok = Pubkey::new_from_array([0xE6u8; 32]);
+        let (lp_rcpt, _) = derive_receipt_pda(&h2.program_id, &vault_pda, &lp);
+        let mut mint_dat = make_spl_mint_bytes(6, true);
+        let mut vault_dat = vec![0u8; VAULT_STATE_LEN];
+        let mut vault_tok_dat = make_spl_token_acct_bytes(&mint, &vault_pda, 0, 1, 0, 0);
+        let mut venue_dest_dat = make_spl_token_acct_bytes(&mint, &h2.admin, 1_000, 1, 0, 0);
+        let mut lp_tok_dat = make_spl_token_acct_bytes(&mint, &lp, 1_000, 1, 0, 0);
+        let mut lp_rcpt_dat = vec![0u8; RECEIPT_STATE_LEN];
+        let sys_owner = system_program::ID;
+        let spl_owner = SPL_TOKEN_PROGRAM_ID;
+        let sv_owner = sysvar::ID;
+
+        {
+            let ix = build_init_vault_ix(now + 60, 1_000_000, 0);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6) = (1, 1, 1, 1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h2.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h2.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h2.pda, false, false, &mut l1, &mut h2.pda_data, &h2.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h2.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, false, &mut l4, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, false, &mut l5, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l6, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h2.program_id, &accts, &ix).unwrap();
+        }
+        {
+            let ix = build_u64_ix(IX_VAULT_DEPOSIT, now + 60, 1_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h2.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&lp, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h2.pda, false, false, &mut l1, &mut h2.pda_data, &h2.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h2.program_id, false, 0),
+                AccountInfo::new(&lp_rcpt, false, true, &mut l3, &mut lp_rcpt_dat, &h2.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&lp_tok, false, true, &mut l5, &mut lp_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l6, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h2.program_id, &accts, &ix).unwrap();
+        }
+        // Pre-fill telemetry counter near u64::MAX and return +100 excess -> saturates at u64::MAX!
+        write_u64(&mut vault_dat, V_OFF_REALIZED_YIELD_RAW, u64::MAX - 10);
+        {
+            let ix_ret = build_u64_ix(IX_VAULT_RETURN, now + 60, 100);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h2.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h2.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h2.pda, false, false, &mut l1, &mut h2.pda_data, &h2.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h2.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l4, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h2.program_id, &accts, &ix_ret).unwrap();
+            assert_eq!(read_u64(&vault_dat, V_OFF_REALIZED_YIELD_RAW), u64::MAX);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // 23. Adversarial Vault Vesting: Deadline-Preserving Loss Clamp Property,
+    //     Solana 1s Backward Clock Jitter Ghost-Lock Defense & Interleaved Lifecycle
+    // -----------------------------------------------------------------------
+    #[test]
+    fn test_adversarial_loss_clamp_preserves_deadline_ghost_lock_jitter_and_interleaved_lifecycle() {
+        // 1. Property & extreme-boundary checks for `clamp_locked_yield_preserving_deadline`:
+        //    For EVERY `(old_locked, dur, elapsed, new_total)` with `0 < new_total < cur_locked`,
+        //    rescaling MUST satisfy:
+        //      - `new_ts == lock_ts` (NEVER extends deadline!)
+        //      - `new_locked < old_locked` (fits in u64 without overflow)
+        //      - `current_locked_yield(new_locked, new_ts, dur, lock_ts + elapsed) == new_total`
+        //      - `current_locked_yield(new_locked, new_ts, dur, lock_ts + dur) == 0`
+        let lock_ts = 1_796_130_000i64;
+        for &dur in &[3u64, 7, 10, 97, 100, 86_400, MAX_YIELD_VESTING_SECS] {
+            for &old_locked in &[101u64, 1_000, 200_000, 10_000_000_000, u64::MAX] {
+                for &elapsed in &[0u64, 1, dur / 2, dur - 1] {
+                    let t = lock_ts + elapsed as i64;
+                    let cur = current_locked_yield(old_locked, lock_ts, dur, t);
+                    assert!(cur > 0);
+                    for &target in &[1u64, cur / 2, cur - 1] {
+                        if target == 0 || target >= cur {
+                            continue;
+                        }
+                        let (clamped, ts) = clamp_locked_yield_preserving_deadline(
+                            old_locked,
+                            lock_ts,
+                            dur,
+                            t,
+                            u128::from(target),
+                        );
+                        assert_eq!(ts, lock_ts, "must preserve original lock_ts (dur={dur}, elapsed={elapsed})");
+                        assert!(clamped < old_locked, "rescaled intercept must strictly shrink");
+                        assert_eq!(
+                            current_locked_yield(clamped, ts, dur, t),
+                            target,
+                            "active locked yield at now_ts must equal exact target"
+                        );
+                        assert_eq!(
+                            current_locked_yield(clamped, ts, dur, lock_ts + dur as i64),
+                            0,
+                            "vesting must finish on original deadline"
+                        );
+                    }
+                }
+            }
+        }
+        // Backward clock skew (`now_ts < lock_ts`) & 100% wipeout (`new_total == 0`)
+        assert_eq!(
+            clamp_locked_yield_preserving_deadline(500, lock_ts, 100, lock_ts - 5, 200),
+            (200, lock_ts)
+        );
+        assert_eq!(
+            clamp_locked_yield_preserving_deadline(500, lock_ts, 100, lock_ts + 50, 0),
+            (0, 0)
+        );
+
+        // 2. Solana 1s backward Clock jitter ghost-lock resurrection defense:
+        //    Alice deposits -> +200k yield locks for 100s (expires at `now + 100`) ->
+        //    At `t = now + 100`, Alice full-exits -> expired `(locked_yield_raw, yield_lock_ts)`
+        //    MUST be cleared to `(0, 0)` so a 1s backward Clock jitter to `now + 99` on the next
+        //    slot CANNOT resurrect phantom locked yield and block Bob's principal withdrawal (`6026`)!
+        let now = 1_796_130_000i64;
+        let _lock = with_mock_clock(now);
+        let mut h = Harness::new();
+        h.init_default().unwrap();
+        h.publish_fresh_checkpoint(now).unwrap();
+
+        let mint = Pubkey::new_from_array([0x41u8; 32]);
+        let (vault_pda, _) = derive_vault_pda(&h.program_id, &h.pda, &mint);
+        let vault_tok = Pubkey::new_from_array([0x42u8; 32]);
+        let venue_dest = Pubkey::new_from_array([0x43u8; 32]);
+        let alice = Pubkey::new_from_array([0x44u8; 32]);
+        let alice_tok = Pubkey::new_from_array([0x45u8; 32]);
+        let bob = Pubkey::new_from_array([0x46u8; 32]);
+        let bob_tok = Pubkey::new_from_array([0x47u8; 32]);
+        let (alice_rcpt, _) = derive_receipt_pda(&h.program_id, &vault_pda, &alice);
+        let (bob_rcpt, _) = derive_receipt_pda(&h.program_id, &vault_pda, &bob);
+
+        let mut mint_dat = make_spl_mint_bytes(6, true);
+        let mut vault_dat = vec![0u8; VAULT_STATE_LEN];
+        let mut vault_tok_dat = make_spl_token_acct_bytes(&mint, &vault_pda, 0, 1, 0, 0);
+        let mut venue_dest_dat = make_spl_token_acct_bytes(&mint, &h.operator, 1_000_000, 1, 0, 0);
+        let mut alice_tok_dat = make_spl_token_acct_bytes(&mint, &alice, 1_000_000, 1, 0, 0);
+        let mut bob_tok_dat = make_spl_token_acct_bytes(&mint, &bob, 1_000_000, 1, 0, 0);
+        let mut alice_rcpt_dat = vec![0u8; RECEIPT_STATE_LEN];
+        let mut bob_rcpt_dat = vec![0u8; RECEIPT_STATE_LEN];
+
+        let sys_owner = system_program::ID;
+        let spl_owner = SPL_TOKEN_PROGRAM_ID;
+        let sv_owner = sysvar::ID;
+
+        // InitVault (vesting = 100s) + Alice deposits 1M + VaultReturn(+200k yield)
+        {
+            let ix = build_init_vault_ix(now + 60, 2_000_000, 100);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6) = (1, 1, 1, 1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, false, &mut l4, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, false, &mut l5, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l6, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+        }
+        {
+            let ix = build_u64_ix(IX_VAULT_DEPOSIT, now + 60, 1_000_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&alice, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&alice_rcpt, false, true, &mut l3, &mut alice_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&alice_tok, false, true, &mut l5, &mut alice_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l6, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix).unwrap();
+        }
+        {
+            let ix_ret = build_u64_ix(IX_VAULT_RETURN, now + 60, 200_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l4, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_ret).unwrap();
+        }
+
+        // At exact expiry `now + 100`, Alice full-exits -> expired lock header MUST be zeroed!
+        set_clock_ts(now + 100);
+        {
+            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, now + 160, 1_000_000_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&alice, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&alice_rcpt, false, true, &mut l3, &mut alice_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&alice_tok, false, true, &mut l6, &mut alice_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_wd).unwrap();
+            assert_eq!(read_u64(&vault_dat, V_OFF_LOCKED_YIELD_RAW), 0);
+            assert_eq!(read_i64(&vault_dat, V_OFF_YIELD_LOCK_TS), 0);
+        }
+
+        // Next slot jitters backward 1 second to `now + 99`: Bob deposits 100_000 and immediately
+        // full-exits -> succeeds cleanly with ZERO ghost-lock `6026` resurrection!
+        set_clock_ts(now + 99);
+        {
+            let ix_dep = build_u64_ix(IX_VAULT_DEPOSIT, now + 159, 100_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&bob, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&bob_rcpt, false, true, &mut l3, &mut bob_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&bob_tok, false, true, &mut l5, &mut bob_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l6, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_dep).unwrap();
+        }
+        let bob_shares = read_u64(&bob_rcpt_dat, R_OFF_SHARES);
+        {
+            let ix_wd = build_u64_ix(IX_VAULT_WITHDRAW, now + 159, bob_shares);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&bob, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&bob_rcpt, false, true, &mut l3, &mut bob_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&bob_tok, false, true, &mut l6, &mut bob_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_wd).unwrap();
+            assert_eq!(read_spl_balance(&bob_tok_dat), 1_000_000);
+        }
+
+        // 3. Interleaved Allocate -> Return(+yield) -> Allocate -> RealizeLoss(clamp) ->
+        //    Allocate -> Return(recovery) -> Full Exit, checking vault invariants at EVERY step!
+        let check_invariants = |v_dat: &[u8], tok_dat: &[u8], ts: i64| {
+            let ml = read_u64(v_dat, V_OFF_MANAGED_LIQUID_RAW);
+            let al = read_u64(v_dat, V_OFF_ALLOCATED_RAW);
+            let ly = read_u64(v_dat, V_OFF_LOCKED_YIELD_RAW);
+            let lt = read_i64(v_dat, V_OFF_YIELD_LOCK_TS);
+            let dur = read_u64(v_dat, V_OFF_YIELD_VESTING_SECS);
+            let spl_bal = read_spl_balance(tok_dat);
+            assert!(ml <= spl_bal, "managed_liquid ({ml}) > spl_bal ({spl_bal})");
+            let cur_ly = current_locked_yield(ly, lt, dur, ts);
+            assert!(
+                u128::from(cur_ly) <= u128::from(ml) + u128::from(al),
+                "cur_locked ({cur_ly}) > total_assets ({})",
+                u128::from(ml) + u128::from(al)
+            );
+        };
+
+        let t0 = now + 200;
+        set_clock_ts(t0);
+        h.publish_fresh_checkpoint(t0).unwrap();
+        // Bob deposits 500_000
+        {
+            let ix_dep = build_u64_ix(IX_VAULT_DEPOSIT, t0 + 60, 500_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&bob, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&bob_rcpt, false, true, &mut l3, &mut bob_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&bob_tok, false, true, &mut l5, &mut bob_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l6, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_dep).unwrap();
+            check_invariants(&vault_dat, &vault_tok_dat, t0);
+        }
+        // Return +200_000 yield -> Allocate 650_000 -> at t0+50 RealizeLoss(620_000) clamps cur_locked (100k -> 80k) without extending t0+100!
+        {
+            let ix_ret = build_u64_ix(IX_VAULT_RETURN, t0 + 60, 200_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l4, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_ret).unwrap();
+            check_invariants(&vault_dat, &vault_tok_dat, t0);
+        }
+        {
+            let ix_alloc = build_vault_allocate_ix(t0 + 60, 650_000, VENUE_PACIFICA, 3, 0, 10_200, 23_000, 10_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l4, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l5, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_alloc).unwrap();
+            check_invariants(&vault_dat, &vault_tok_dat, t0);
+        }
+        set_clock_ts(t0 + 50);
+        {
+            let ix_loss = build_u64_ix(IX_VAULT_REALIZE_LOSS, t0 + 110, 620_000);
+            let (mut l0, mut l1, mut l2, mut l3) = (1, 1, 1, 1);
+            let mut a_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.admin, true, false, &mut l0, &mut a_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l3, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_loss).unwrap();
+            check_invariants(&vault_dat, &vault_tok_dat, t0 + 50);
+            assert_eq!(read_i64(&vault_dat, V_OFF_YIELD_LOCK_TS), t0);
+        }
+        // Second allocate (20_000) -> Return(60_000) covering remaining 50_000 allocated + 10_000 recovery
+        {
+            let ix_alloc2 = build_vault_allocate_ix(t0 + 110, 20_000, VENUE_PACIFICA, 3, 0, 10_200, 23_000, 10_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l4, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l5, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_alloc2).unwrap();
+            check_invariants(&vault_dat, &vault_tok_dat, t0 + 50);
+        }
+        {
+            let ix_ret2 = build_u64_ix(IX_VAULT_RETURN, t0 + 110, 60_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l4, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_ret2).unwrap();
+            check_invariants(&vault_dat, &vault_tok_dat, t0 + 50);
+        }
+        // Principal-only `VaultReturn` after vesting expires (`t0 + 150`) clears expired lock header!
+        set_clock_ts(t0 + 150);
+        h.publish_fresh_checkpoint(t0 + 150).unwrap();
+        {
+            // Allocate 10_000 at t0+150 -> expired lock header cleared by `VaultAllocate`!
+            let ix_alloc3 = build_vault_allocate_ix(t0 + 210, 10_000, VENUE_PACIFICA, 3, 0, 10_200, 23_000, 10_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l4, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l5, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_alloc3).unwrap();
+            assert_eq!(read_u64(&vault_dat, V_OFF_LOCKED_YIELD_RAW), 0);
+            assert_eq!(read_i64(&vault_dat, V_OFF_YIELD_LOCK_TS), 0);
+            check_invariants(&vault_dat, &vault_tok_dat, t0 + 150);
+        }
+        // Return 10_000 principal and Bob full-exits cleanly
+        {
+            let ix_ret3 = build_u64_ix(IX_VAULT_RETURN, t0 + 210, 10_000);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7) =
+                (1, 1, 1, 1, 1, 1, 1, 1);
+            let mut o_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&h.operator, true, false, &mut l0, &mut o_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l3, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&venue_dest, false, true, &mut l4, &mut venue_dest_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l6, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l7, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_ret3).unwrap();
+            check_invariants(&vault_dat, &vault_tok_dat, t0 + 150);
+        }
+        let bob_shares_final = read_u64(&bob_rcpt_dat, R_OFF_SHARES);
+        {
+            let ix_wd_final = build_u64_ix(IX_VAULT_WITHDRAW, t0 + 210, bob_shares_final);
+            let (mut l0, mut l1, mut l2, mut l3, mut l4, mut l5, mut l6, mut l7, mut l8) =
+                (1, 1, 1, 1, 1, 1, 1, 1, 1);
+            let mut u_dat = Vec::new();
+            let mut tp_dat = Vec::new();
+            let mut sv = h.sysvar_data.clone();
+            let accts = [
+                AccountInfo::new(&bob, true, false, &mut l0, &mut u_dat, &sys_owner, false, 0),
+                AccountInfo::new(&h.pda, false, false, &mut l1, &mut h.pda_data, &h.program_id, false, 0),
+                AccountInfo::new(&vault_pda, false, true, &mut l2, &mut vault_dat, &h.program_id, false, 0),
+                AccountInfo::new(&bob_rcpt, false, true, &mut l3, &mut bob_rcpt_dat, &h.program_id, false, 0),
+                AccountInfo::new(&mint, false, false, &mut l4, &mut mint_dat, &spl_owner, false, 0),
+                AccountInfo::new(&vault_tok, false, true, &mut l5, &mut vault_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&bob_tok, false, true, &mut l6, &mut bob_tok_dat, &spl_owner, false, 0),
+                AccountInfo::new(&SPL_TOKEN_PROGRAM_ID, false, false, &mut l7, &mut tp_dat, &sys_owner, true, 0),
+                AccountInfo::new(&sysvar::instructions::ID, false, false, &mut l8, &mut sv, &sv_owner, false, 0),
+            ];
+            process_instruction(&h.program_id, &accts, &ix_wd_final).unwrap();
+            assert_eq!(read_u64(&vault_dat, V_OFF_TOTAL_SHARES), 0);
+            check_invariants(&vault_dat, &vault_tok_dat, t0 + 150);
+        }
+
+        // 4. Documented ERC-4626 `VIRTUAL_SHARES = 1_000` dust-share dilution math check:
+        //    Leaving `total_shares == 1` while `200_000` vests leaves `1_000 / 1_001` (~99.9%)
+        //    owned by virtual shares (`payout == 199`, NOT net-zero loss for sole LP!).
+        assert_eq!(compute_withdraw_payout(1, 200_001, 0, 0, 1).unwrap(), 199);
     }
 }
