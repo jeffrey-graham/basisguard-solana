@@ -1,16 +1,16 @@
 [package]
 name = "basisguard-guardian"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Hardened zero-heap Solana SBF on-chain policy guardian, durable-nonce blocker, timelocked governance & regime checkpoint program for BasisGuard JitoSOL carry."
+description = "Hardened zero-heap Solana SBFv3 on-chain policy guardian, custodial SPL carry vault, and funding-regime prediction market for BasisGuard v2."
 license = "MIT"
-authors = ["Jeffrey Graham"]
+authors = ["Jeffrey Graham <jeffrey.graham3@gmail.com>"]
 
 [features]
 no-entrypoint = []
 
 [dependencies]
-solana-program = "2.3.0"
+solana-program = "=2.3.0"
 
 [lib]
 crate-type = ["cdylib", "lib"]
