@@ -3,7 +3,7 @@
 [![CI](https://github.com/jeffrey-graham/basisguard-solana/actions/workflows/ci.yml/badge.svg)](https://github.com/jeffrey-graham/basisguard-solana/actions/workflows/ci.yml)
 [![Live Control Plane](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-0ea5e9)](https://jeffrey-graham.github.io/basisguard-solana/)
 [![Solana Devnet SBFv3](https://img.shields.io/badge/Solana%20Devnet%20v1-CWnx1ACu...hCHvq-9945FF)](https://explorer.solana.com/address/CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq?cluster=devnet)
-[![Rust v2 SBFv3](https://img.shields.io/badge/v2%20SBFv3-132.9%20KB%20%7C%2023%2F23%20Tests-22c55e)](./programs/basisguard-guardian/)
+[![Rust v2 SBFv3](https://img.shields.io/badge/v2%20SBFv3-129.8%20KiB%20%7C%2023%2F23%20Tests-22c55e)](./programs/basisguard-guardian/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](./LICENSE)
 
 **Built for:** [Solana Foundation Perps & Prediction Markets Sprint](https://hackathons.solana.com/hackathons/perps-and-prediction-markets) (`$50,000` USDC Main Track, `2026-12-01T13:30Z` → `2026-12-08T21:00Z`)  
@@ -15,15 +15,15 @@
 
 For judges evaluating what was built during the sprint window on top of our pre-sprint v1 solvency oracle and `BGG1` prototype:
 
-1. **BasisGuard v2 Hardened SBFv3 On-Chain Program (`132,880 B` thin-LTO ELF, `23/23` locked Rust tests, `0` warnings):**
+1. **BasisGuard v2 Hardened SBFv3 On-Chain Program (`129.8 KiB (132,880 B)` thin-LTO ELF, `23/23` locked Rust tests, `0` warnings):**
    - Upgraded from a single `BGG1` (`256B`) guardian to a **5-PDA, 21-instruction (`0x00..=0x23`), 34-error-code (`6000..=6033`)** zero-dependency `solana-program = "=2.3.0"` suite (`programs/basisguard-guardian/src/{lib.rs,guardian.rs,vault.rs,market.rs}`):
      * `GuardianState` (`BGG2`, `320B`): **Zero-copy raw-slice `Sysvar1nstructions` parser** (0 heap allocations, immune to 32 KiB bump-heap OOM), wired `RegimeCheckpoint` binding (staleness `6022`, prob floor `6023`, venue coverage `6024`, worst-of spread/basis), explicit `OPEN (0)` vs pause-safe `REDUCE_ONLY (1)` emergency unwind, **0s-timelock `0x07 RevokeOperator`**, and **2-step timelocked `TransferAdmin` (`0x08..=0x0A`)** preserving immutable `pda_seed_key[288..320]`.
      * `BasisGuardVault` (`BGV2`, `224B`) + `VaultReceipt` (`BGR2`, `80B`): Custodial SPL `TransferChecked` vault using an internal `managed_liquid_raw` ledger, ERC-4626 virtual offsets (`VIRTUAL_SHARES = 1_000`, `VIRTUAL_ASSETS = 1`), **anti-JIT linear yield vesting (`yield_vesting_secs`)**, shared `validate_open_gate` on `0x12 VaultAllocate`, and pause-safe admin **`0x15 VaultRealizeLoss`** bad-debt write-down.
      * `BasisMarket` (`BGM2`, `224B`) + `MarketPosition` (`BGP2`, `96B`): On-chain pari-mutuel SPL funding-regime prediction market (`0x20..=0x23`) with admin-only `0x22 ResolveMarket` enforcing `YES => realized_carry_bps >= target_carry_bps` and `NO => realized_carry_bps < target_carry_bps`, plus pause-safe `0x23 ClaimPayout` and double-claim protection (`6031`).
 2. **Independent Adversarial Audit Pre-Launch (3 HIGH + 3 MEDIUM Patched & Locked):**
    - Caught and fixed direct SPL donation share inflation (moved pricing to `managed_liquid_raw`), JIT yield sandwiching (linear yield vesting + asymmetric deposit/withdraw pricing), vault bad-debt deadlock (`0x15 VaultRealizeLoss` preserving vesting deadline), market settlement spoofing (admin-only `0x22` + realized-vs-target check), and `Sysvar1nstructions` heap OOM / trailing-garbage bypasses.
-3. **24-Hour Unattended Mainnet Dual-WS Shadow Soak #3 (`7/7` PASS, `$0.00` Spend):**
-   - `86,400s`, `169,175` compressed NDJSON records, `4,320` live Jupiter `$10k` quotes (`1.2521 bps` 1-way), `20,192` simulated passive maker orders proving **100% Solana-native Pacifica beats cross-chain Hyperliquid by `+1.012 bps` live maker edge** (`+0.6413 bps` vs `-0.3710 bps`) with `100.00%` WS uptime (`1` planned 23h cycle vs `8` HL reconnects) and `23.75 MiB` final `RssAnon` (`+1.25 MiB` 24h drift).
+3. **24-Hour Shadow Soak #3 → v2 Dec 1 Depth & Control-Plane Integration (`7/7` PASS, `$0.00` Spend):**
+   - Integrated our 24-hour Mainnet Dual-WS Shadow Soak #3 (completed Nov 30 21:24Z, `7/7` PASS) into v2's Dec 1 depth-adjusted `$50k` model, on-chain checkpoint pipeline, and live browser control plane (`86,400s`, `169,175` compressed NDJSON records, `4,320` live Jupiter `$10k` quotes at `1.2521 bps` 1-way, `20,192` simulated passive maker orders proving **100% Solana-native Pacifica beats cross-chain Hyperliquid by `+1.012 bps` live maker edge** (`+0.6413 bps` vs `-0.3710 bps`) with `100.00%` WS uptime (`1` planned 23h cycle vs `8` HL reconnects) and `23.75 MiB` final `RssAnon` (`+1.25 MiB` 24h drift)).
 4. **Honest `$50,000` Depth-Adjusted Scaling & Same-Tier Vacuum Stress:**
    - Added live Dec 1 Jupiter JitoSOL/USDC depth curve (`$1k: 0.71 bps` → `$35k: 1.66 bps` → `$50k: 2.11 bps` → `$100k: 2.64 bps` 1-way) and 24h `$50k` L2 sweep impact into `src/eval_carry.mjs`, deleted all 6 fake `asymptoteDeltaPer10k` extrapolation bonuses in the dashboard, and fixed `vacuumProtected` to compare strictly **same-tier `taker` vs `taker`**.
 5. **Zero-Dependency Execution Adapter & Interactive Browser RPC Control Plane:**
@@ -53,7 +53,7 @@ For judges evaluating what was built during the sprint window on top of our pre-
                    │ Exact 21-Ix Binary ABI (`0x00..=0x23`, Rust/Py/JS verified)  │
                    ▼                                                              ▼
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│        BasisGuard v2 Solana SBFv3 Program (`132,880 B` thin-LTO, `23/23` Locked Rust Tests)         │
+│  BasisGuard v2 Solana SBFv3 Program (`129.8 KiB (132,880 B)` thin-LTO, `23/23` Locked Rust Tests)   │
 │  ┌──────────────────────────────┐ ┌──────────────────────────────┐ ┌─────────────────────────────┐  │
 │  │ GuardianState (BGG2, 320B)   │ │ BasisGuardVault (BGV2, 224B) │ │ BasisMarket (BGM2, 224B)    │  │
 │  │ • Zero-copy Sysvar1nstruct   │ │ • VaultReceipt (BGR2, 80B)   │ │ • MarketPosition (BGP2,96B) │  │
@@ -120,9 +120,9 @@ Evaluated on [`data/carry_365d_aligned.json.gz`](./data/carry_365d_aligned.json.
 
 ## 4. On-Chain Solana SBFv3 Program (`programs/basisguard-guardian/`) & Devnet Status
 
-- **BasisGuard v2 (`c246518`, compiled & staged for Devnet deploy):** `132,880 B` SBFv3 thin-LTO ELF, **`23/23` locked Rust security tests passing**, `0` compiler warnings. All 5 PDAs (`BGG2 320B`, `BGV2 224B`, `BGR2 80B`, `BGM2 224B`, `BGP2 96B`), 21 instructions, and 20 Devnet SVM proofs are ABI-verified across Rust, Python (`scripts/deploy_and_verify_devnet.py --dry-run-abi-check`), and JS (`src/execution_adapter.mjs`).
+- **BasisGuard v2 (`c246518`, compiled & staged for Devnet deploy):** `129.8 KiB (132,880 B)` SBFv3 thin-LTO ELF, **`23/23` locked Rust security tests passing**, `0` compiler warnings. All 5 PDAs (`BGG2 320B`, `BGV2 224B`, `BGR2 80B`, `BGM2 224B`, `BGP2 96B`), 21 instructions, and 20 Devnet SVM proofs are ABI-verified across Rust, Python (`scripts/deploy_and_verify_devnet.py --dry-run-abi-check`), and JS (`src/execution_adapter.mjs`).
 - **BasisGuard v1 (Live Verified on Solana Devnet, preserved untouched):**
-  - **Program ID:** [`CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq`](https://explorer.solana.com/address/CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq?cluster=devnet) (`67,104 B` ELF, SHA-256 byte-match, [Deploy TX `2Qg8pBMK...hTUsY`](https://explorer.solana.com/tx/2Qg8pBMKTxHC5VTSFfphpz8mUAsXSsNt9cVpAJ8A5NfshyCn6es1P8MrJd6SEGoMMzY1RT2K5BFcnUx3CADhTUsY?cluster=devnet))
+  - **Program ID:** [`CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq`](https://explorer.solana.com/address/CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq?cluster=devnet) (`65.5 KiB (67,104 B)` ELF, SHA-256 byte-match, [Deploy TX `2Qg8pBMK...hTUsY`](https://explorer.solana.com/tx/2Qg8pBMKTxHC5VTSFfphpz8mUAsXSsNt9cVpAJ8A5NfshyCn6es1P8MrJd6SEGoMMzY1RT2K5BFcnUx3CADhTUsY?cluster=devnet))
   - **Canonical Guardian PDA (`BGG1`, bump `254`):** [`7bmBBsN4uxfRkzZWQXJKgrMHwVuUxPtgPPpd4WGFrN3r`](https://explorer.solana.com/address/7bmBBsN4uxfRkzZWQXJKgrMHwVuUxPtgPPpd4WGFrN3r?cluster=devnet)
   - **Live Durable Nonce Account:** [`5suDy8doZzyvFfCmmicYEZ2adQwqtMBVhqx32A1WpNb`](https://explorer.solana.com/address/5suDy8doZzyvFfCmmicYEZ2adQwqtMBVhqx32A1WpNb?cluster=devnet) (`11/11` live Devnet SVM proofs verified in [`data/devnet_verification.json`](./data/devnet_verification.json))
 

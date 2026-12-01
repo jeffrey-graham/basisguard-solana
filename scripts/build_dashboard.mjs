@@ -73,7 +73,10 @@ export function buildCompactDashboardPayload(snapshot, benchmark, shadow = null,
     jupiter_depth: jupiterDepth,
     devnet,
     v2_program_meta: {
-      elf_bytes: 132_880,
+      elf_bytes:
+        devnet?.schema === 'basisguard-solana/devnet-verification/v2'
+          ? (devnet.deployment?.elf_bytes || 132_880)
+          : 132_880,
       rust_locked_tests_passed: 23,
       rust_locked_tests_total: 23,
       compiler_warnings: 0,
@@ -257,7 +260,7 @@ export function renderBasisGuardHtml(payload) {
       <p class="subtitle">
         100% Solana-native zero-LVR cash-and-carry (JitoSOL + Pacifica Short SOL-PERP + Kamino USDC, $0 bridge fees)
         backed by an atomic single-slot binary solvency oracle, 7/7-PASS 24-hour mainnet dual-WS shadow verification
-        (+1.01 bps live maker edge vs cross-chain Hyperliquid), and a hardened 132.9 KB SBFv3 Policy Guardian +
+        (+1.01 bps live maker edge vs cross-chain Hyperliquid), and a hardened 129.8 KiB (132,880 B) SBFv3 Policy Guardian +
         Custodial SPL Vault + Funding-Regime Prediction Market.
       </p>
     </div>
@@ -287,7 +290,7 @@ export function renderBasisGuardHtml(payload) {
 
   <div class="sec-head">
     <h2>3. On-Chain SBFv3 Policy Guardian, Live Devnet PDA Explorer &amp; Walletless Attack Simulator</h2>
-    <span class="pill blue" id="devnet-headline-pill">SBFv3 v2: 132.9 KB | 23/23 Locked Rust Tests</span>
+    <span class="pill blue" id="devnet-headline-pill">SBFv3 v2: 129.8 KiB (132,880 B) | 23/23 Locked Rust Tests</span>
   </div>
   <div class="grid-2" id="devnet-guardian-grid"></div>
   <div class="grid-2" style="margin-top:16px;">
@@ -431,6 +434,8 @@ export function renderBasisGuardHtml(payload) {
   const SYSVAR_IX_ID = 'Sysvar1nstructions1111111111111111111111111';
   const SYSVAR_RBH_ID = 'SysvarRecentB1ockHashes11111111111111111111';
   const SYSTEM_PROGRAM_ID = '11111111111111111111111111111111';
+  const USDC_MINT_ID = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+  const PACIFICA_COLD_SQUADS_OWNER_ID = '5kwCMKjE3Krvs7cHfcQ9kBkGyPQphd3oJ4KnsXcpMoVc';
 
   const MAINNET_ACCOUNTS = [
     ['kam_usdc', 'D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59'],
@@ -556,6 +561,7 @@ export function renderBasisGuardHtml(payload) {
   const fmtPct = (v, digits = 2) => (v == null || !Number.isFinite(v) ? 'n/a' : (v >= 0 ? '+' : '') + v.toFixed(digits) + '%');
   const fmtBps = (v, digits = 3) => (v == null || !Number.isFinite(v) ? 'n/a' : (v >= 0 ? '+' : '') + v.toFixed(digits) + ' bps');
   const fmtUsd = (v) => (v == null || !Number.isFinite(v) ? 'n/a' : (v < 0 ? '-$' : '$') + Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+  const fmtKiB = (bytes) => (Number(bytes || 0) / 1024).toFixed(1) + ' KiB (' + Number(bytes || 0).toLocaleString('en-US') + ' B)';
   const shortAddr = (s) => (typeof s === 'string' && s.length > 16 ? s.slice(0, 8) + '...' + s.slice(-6) : String(s || 'n/a'));
 
   function clearEl(node) {
@@ -639,7 +645,7 @@ export function renderBasisGuardHtml(payload) {
           ? 'STAGE-2 ' + (is24h ? '24H' : Math.round(SHADOW.duration_sec / 3600) + 'H') + ' SOAK: ' + (checksPass ? checksPass + ' PASS' : 'PASS') + ' (' + SHADOW.peak_rss_mib.toFixed(1) + ' MiB)'
           : 'STAGE-2 SOAK: PENDING',
       },
-      { cls: 'purple', txt: 'SBFv3 v2: ' + ((V2_META.elf_bytes || 132880) / 1024).toFixed(1) + ' KB | ' + (V2_META.rust_locked_tests_passed || 23) + '/' + (V2_META.rust_locked_tests_total || 23) + ' RUST' },
+      { cls: 'purple', txt: 'SBFv3 v2: ' + fmtKiB(V2_META.elf_bytes || 132880) + ' | ' + (V2_META.rust_locked_tests_passed || 23) + '/' + (V2_META.rust_locked_tests_total || 23) + ' RUST' },
       { cls: DEVNET && DEVNET.all_checks_passed ? 'blue' : 'amber', txt: DEVNET && DEVNET.all_checks_passed ? 'DEVNET LIVE: ' + shortAddr(DEVNET.program_id) : 'DEVNET: PENDING' },
       { cls: 'amber', txt: 'MAINNET SPEND: $0.00' },
       {
@@ -664,7 +670,7 @@ export function renderBasisGuardHtml(payload) {
 
     const cards = [
       {
-        title: 'BasisGuard v2 SBFv3 On-Chain Suite (132.9 KB Thin-LTO)',
+        title: 'BasisGuard v2 SBFv3 On-Chain Suite (' + fmtKiB(V2_META.elf_bytes || 132880) + ' Thin-LTO)',
         badge: 'PURPLE',
         badgeTxt: '23/23 LOCKED RUST TESTS',
         big: '5 PDAs · 21 Instructions · 0 Warnings',
@@ -676,13 +682,13 @@ export function renderBasisGuardHtml(payload) {
         ],
       },
       {
-        title: '24-Hour Mainnet Dual-WS Soak #3 & Solana-Native Beat',
+        title: '24h Soak #3 -> v2 Dec 1 Depth & Control-Plane Integration',
         badge: 'GREEN',
-        badgeTxt: '7/7 PASS | +1.01 BPS BEAT',
+        badgeTxt: 'NOV 30 SOAK | DEC 1 v2 WIRE',
         big: 'Pacifica +' + edgeBeat + ' bps Live Maker Edge vs HL',
         rows: [
-          ['Unattended 24h Run (86,400s, $0 Spend)', '169,175 records, 4,320 Jupiter $10k quotes (1.252 bps 1-way), 0 errors, 0 crashes'],
-          ['Memory Leak Stability Proof', '76.08 MiB peak / 41.06 MiB final / 23.75 MiB RssAnon (+1.25 MiB drift over 24h)'],
+          ['Pre-Sprint vs Dec 1 Sprint Scope', "Integrated our 24-hour Mainnet Dual-WS Shadow Soak #3 (completed Nov 30 21:24Z, 7/7 PASS) into v2's Dec 1 depth-adjusted $50k model, on-chain checkpoint pipeline, and live browser control plane."],
+          ['24h Telemetry Baseline (86,400s, $0 Spend)', '169,175 records, 4,320 Jupiter $10k quotes (1.252 bps 1-way), 23.75 MiB RssAnon (+1.25 MiB drift), 0 errors'],
           ['20,192 Live Simulated Maker Orders', 'Pacifica 83.05% fill / 0.952 bps 5s AS / +0.641 bps edge vs HL 80.76% / 1.434 bps AS / -0.371 bps'],
           ['100% Solana-Native Uptime', 'Pacifica 100.00% WS uptime (1 planned 23h cycle) vs Hyperliquid 8 reconnects'],
         ],
@@ -756,11 +762,11 @@ export function renderBasisGuardHtml(payload) {
       {
         title: 'Pacifica Squads Proof-of-Reserves (Solana Native)',
         status: SNAP.traffic_lights.pacifica_squads_por.status,
-        big: '$' + (pac.total_onchain_tvl_usd / 1e6).toFixed(3) + 'M On-Chain PoR',
+        big: pac.loan_pool ? '$' + (pac.total_onchain_tvl_usd / 1e6).toFixed(3) + 'M On-Chain PoR' : SNAP.traffic_lights.pacifica_squads_por.headline,
         rows: [
           ['DefiLlama Diff / SOL Price Source', pac.reconciliation_diff_pct != null ? pac.reconciliation_diff_pct + '% vs DefiLlama' : 'Live RPC (Kamino SOL $' + (pac.sol_price_usd || 0).toFixed(2) + ')'],
           ['Cold Squads USDC / Hot Bridge USDC', '$' + (pac.cold_squads_usdc_vault.balance_usdc / 1e6).toFixed(2) + 'M (' + pac.cold_storage_share_pct + '%) / $' + (pac.hot_usdc_vault.balance_usdc / 1e3).toFixed(1) + 'k'],
-          ['Loan Pool Util / Max Cap', pac.loan_pool && pac.loan_pool.utilization_pct != null ? pac.loan_pool.utilization_pct.toFixed(3) + '% / ' + pac.loan_pool.utilization_max_pct.toFixed(0) + '% (' + pac.loan_pool.alarm + ')' : 'On-Chain RPC Mode'],
+          ['Loan Pool Util / Max Cap', pac.loan_pool && pac.loan_pool.utilization_pct != null ? pac.loan_pool.utilization_pct.toFixed(3) + '% / ' + pac.loan_pool.utilization_max_pct.toFixed(0) + '% (' + pac.loan_pool.alarm + ')' : 'loan_pool API skipped in browser (fail-closed WARN)'],
           ['JitoSOL Unified Margin / Flat Withdraw', 'NO (70/30 split) / $' + pac.flat_withdrawal_fee_usdc.toFixed(2) + ' USDC ($0 bridge)'],
         ],
       },
@@ -939,17 +945,31 @@ export function renderBasisGuardHtml(payload) {
       const jRefApy = Number(((Math.pow(1 + g, 340.69) - 1) * 100).toFixed(4));
 
       // Pacifica Squads PoR (165B SPL Token accounts + native SOL vaults priced via Kamino SOL reserve market_price_usd!)
-      if (map.pac_hot_usdc.u8.length < 165 || map.pac_cold_usdc.u8.length < 165) {
+      const hotU8 = map.pac_hot_usdc.u8;
+      const coldU8 = map.pac_cold_usdc.u8;
+      if (hotU8.length < 165 || coldU8.length < 165) {
         throw new Error('Pacifica SPL Token account too short');
       }
-      const hotDv = new DataView(map.pac_hot_usdc.u8.buffer, map.pac_hot_usdc.u8.byteOffset, map.pac_hot_usdc.u8.byteLength);
-      const coldDv = new DataView(map.pac_cold_usdc.u8.buffer, map.pac_cold_usdc.u8.byteOffset, map.pac_cold_usdc.u8.byteLength);
+      const hotMint = b58Encode(hotU8.subarray(0, 32));
+      const coldMint = b58Encode(coldU8.subarray(0, 32));
+      const coldOwner = b58Encode(coldU8.subarray(32, 64));
+      if (hotMint !== USDC_MINT_ID) throw new Error('Pacifica hot USDC mint mismatch: ' + hotMint);
+      if (coldMint !== USDC_MINT_ID) throw new Error('Pacifica cold USDC mint mismatch: ' + coldMint);
+      if (hotU8[108] !== 1) throw new Error('Pacifica hot USDC SPL state invalid: ' + hotU8[108]);
+      if (coldU8[108] !== 1) throw new Error('Pacifica cold USDC SPL state invalid: ' + coldU8[108]);
+      if (coldOwner !== PACIFICA_COLD_SQUADS_OWNER_ID) throw new Error('Pacifica cold USDC owner mismatch: ' + coldOwner);
+      const hotDv = new DataView(hotU8.buffer, hotU8.byteOffset, hotU8.byteLength);
+      const coldDv = new DataView(coldU8.buffer, coldU8.byteOffset, coldU8.byteLength);
       const hotUsdc = Number(readU64(hotDv, 64)) / 1e6;
       const coldUsdc = Number(readU64(coldDv, 64)) / 1e6;
       const hotSol = map.pac_hot_sol.lamports / 1e9;
       const coldSol = map.pac_cold_sol.lamports / 1e9;
       const solPx = kSol.market_price_usd;
       const pacTvl = hotUsdc + coldUsdc + (hotSol + coldSol) * solPx;
+      // Fail-closed parity with basisguard_onchain_oracle.mjs:612-618:
+      // Browser CORS mode skips loan_pool REST API (loan_pool: null), so NEVER emit 'GREEN'.
+      const pacPorStatus = pacTvl >= 5_000_000 ? 'WARN' : 'RED';
+      const pacPorHeadline = '$' + (pacTvl / 1e6).toFixed(2) + 'M RPC PoR (loan_pool API skipped in browser)';
 
       // Jupiter Perps USDC Custody (2,000B)
       const jcU8 = map.jup_usdc.u8;
@@ -993,7 +1013,7 @@ export function renderBasisGuardHtml(payload) {
           ...SNAP.traffic_lights,
           kamino_usdc_hurdle: { status: kUsdc.supply_apy_pct > 0 ? 'GREEN' : 'WARN', headline: kUsdc.supply_apy_pct.toFixed(2) + '% Live Supply' },
           jitosol_staking_leg: { status: jLiveApy > 0 ? 'GREEN' : 'WARN', headline: jLiveApy.toFixed(2) + '% Live APY' },
-          pacifica_squads_por: { status: pacTvl >= 5_000_000 ? 'GREEN' : 'RED', headline: '$' + (pacTvl / 1e6).toFixed(2) + 'M Live RPC PoR' },
+          pacifica_squads_por: { status: pacPorStatus, headline: pacPorHeadline },
           jupiter_perps_short_trap: { status: jcMinApr >= 3.0 ? 'RED' : 'WARN', headline: 'TRAP: -' + jcMinApr.toFixed(2) + '% APR' },
           drift_legacy_freeze: { status: frozenDays > 1 || exByte !== 0 ? 'RED' : 'GREEN', headline: 'FROZEN ' + frozenDays + 'd' },
           velocity_dex_status: { status: 'RED', headline: 'HARD-BLOCKED' },
@@ -1010,6 +1030,7 @@ export function renderBasisGuardHtml(payload) {
         },
         pacifica: {
           ...SNAP.pacifica,
+          status: pacPorStatus,
           sol_price_usd: Number(solPx.toFixed(4)),
           total_onchain_tvl_usd: Number(pacTvl.toFixed(2)),
           cold_storage_share_pct: Number(((coldUsdc / Math.max(1, pacTvl)) * 100).toFixed(2)),
@@ -1187,21 +1208,44 @@ export function renderBasisGuardHtml(payload) {
     const txs = ver.transactions || {};
     const st = ver.decoded_guardian_pda_state || {};
     const proofs = ver.live_svm_security_proofs || {};
+    const proofList = Object.values(proofs);
+    const passedCount = proofList.filter((p) => Boolean(p && p.rejected_as_expected)).length;
+    const allProofsOk = proofList.length > 0 && passedCount === proofList.length;
     const devnetOk = Boolean(DEVNET.all_checks_passed);
     const isV2Live = DEVNET.schema === 'basisguard-solana/devnet-verification/v2';
+
+    const devPill = document.getElementById('devnet-headline-pill');
+    if (devPill) {
+      if (isV2Live) {
+        devPill.className = 'pill ' + (devnetOk ? 'green' : 'red');
+        devPill.textContent =
+          'SBFv3 v2 LIVE: ' +
+          fmtKiB(dep.elf_bytes || V2_META.elf_bytes || 132880) +
+          ' | ' +
+          passedCount + '/' + proofList.length + ' Devnet SVM Proofs | ' +
+          (V2_META.rust_locked_tests_passed || 23) + '/' + (V2_META.rust_locked_tests_total || 23) + ' Rust Tests';
+      } else {
+        devPill.className = 'pill blue';
+        devPill.textContent =
+          'SBFv3 v2: ' +
+          fmtKiB(V2_META.elf_bytes || 132880) +
+          ' | ' +
+          (V2_META.rust_locked_tests_passed || 23) + '/' + (V2_META.rust_locked_tests_total || 23) + ' Locked Rust Tests';
+      }
+    }
 
     const leftCard = el('div', { className: 'card' }, [
       el('div', { className: 'card-head' }, [
         el('span', { className: 'card-title', textContent: isV2Live ? 'Live Devnet SBFv3 v2 Program & Confirmed TXs' : 'Live Devnet v1 Program + Staged v2 SBFv3 Binary' }),
         el('span', { className: 'badge ' + (devnetOk ? 'GREEN' : 'RED'), textContent: isV2Live ? 'v2 VERIFIED LIVE' : 'v1 LIVE | v2 STAGED' }),
       ]),
-      el('div', { className: 'metric-big ' + (devnetOk ? 'pos' : 'neg'), textContent: shortAddr(DEVNET.program_id) + ' (' + ((dep.elf_bytes || 0) / 1024).toFixed(1) + ' KB live)' }),
+      el('div', { className: 'metric-big ' + (devnetOk ? 'pos' : 'neg'), textContent: shortAddr(DEVNET.program_id) + ' (' + fmtKiB(dep.elf_bytes || 0) + ' live)' }),
     ]);
 
     const kvRows = [
       ['Live Devnet Program ID (Upgradeable v3)', extLink(DEVNET.program_explorer_url, shortAddr(DEVNET.program_id) + ' [Explorer]')],
       ['Canonical Guardian PDA (' + (st.magic || 'BGG1') + ')', extLink(DEVNET.guardian_pda_explorer_url, shortAddr(DEVNET.guardian_pda) + ' (bump ' + ver.guardian_bump + ')')],
-      ['v2 SBFv3 Thin-LTO Build Status', isV2Live ? 'LIVE ON DEVNET (' + ((dep.elf_bytes || 132880) / 1024).toFixed(1) + ' KB)' : '132,880 B ELF frozen (c246518) · 23/23 locked Rust tests · 20-proof script ready'],
+      ['v2 SBFv3 Thin-LTO Build Status', isV2Live ? 'LIVE ON DEVNET (' + fmtKiB(dep.elf_bytes || 132880) + ')' : fmtKiB(V2_META.elf_bytes || 132880) + ' ELF frozen (c246518) · 23/23 locked Rust tests · 20-proof script ready'],
       ['On-Chain ELF SHA-256 Checksum', String(dep.elf_sha256 || 'n/a').slice(0, 20) + '...' + (dep.onchain_elf_verified ? ' (BYTE-MATCH)' : '')],
       ['Deploy SBFv3 Binary TX', dep.deploy_tx ? extLink('https://explorer.solana.com/tx/' + dep.deploy_tx + '?cluster=devnet', shortAddr(dep.deploy_tx) + ' (' + (dep.deploy_compute_units ?? 'n/a') + ' CU)') : 'Previously deployed'],
       ['0x00 Initialize / 0x05 Checkpoint', (txs.initialize?.signature ? shortAddr(txs.initialize.signature) : 'init') + ' / ' + (txs.publish_regime_checkpoint?.signature ? shortAddr(txs.publish_regime_checkpoint.signature) : 'cp')],
@@ -1209,15 +1253,23 @@ export function renderBasisGuardHtml(payload) {
       ['Decoded On-Chain Caps', 'min $' + (st.min_account_usd ?? 2000) + ' | spread <= ' + (st.max_spread_bps ?? 15) + 'bps | |basis| <= ' + (st.max_abs_basis_bps ?? 25) + 'bps | intents=' + (st.validated_intents ?? 0)],
     ];
 
+    const vaultPda = DEVNET.vault_pda || ver.vault_pda;
+    if (isV2Live && vaultPda) {
+      const vaultUrl = DEVNET.vault_pda_explorer_url || ver.vault_pda_explorer_url || ('https://explorer.solana.com/address/' + vaultPda + '?cluster=devnet');
+      kvRows.push(['Custodial Vault PDA (BGV2)', extLink(vaultUrl, shortAddr(vaultPda) + ' [Explorer]')]);
+    }
+    const marketPda = DEVNET.market_pda || ver.market_pda;
+    if (isV2Live && marketPda) {
+      const marketUrl = DEVNET.market_pda_explorer_url || ver.market_pda_explorer_url || ('https://explorer.solana.com/address/' + marketPda + '?cluster=devnet');
+      kvRows.push(['Funding-Regime Market PDA (BGM2)', extLink(marketUrl, shortAddr(marketPda) + ' [Explorer]')]);
+    }
+
     kvRows.forEach((r) => {
       const valNode = typeof r[1] === 'string' ? el('b', { textContent: r[1] }) : el('b', null, [r[1]]);
       leftCard.appendChild(el('div', { className: 'kv' }, [el('span', { textContent: r[0] }), valNode]));
     });
     grid.appendChild(leftCard);
 
-    const proofList = Object.values(proofs);
-    const passedCount = proofList.filter((p) => Boolean(p && p.rejected_as_expected)).length;
-    const allProofsOk = proofList.length > 0 && passedCount === proofList.length;
     const rightCard = el('div', { className: 'card' }, [
       el('div', { className: 'card-head' }, [
         el('span', { className: 'card-title', textContent: 'Live Devnet SVM Security & Governance Proofs' }),
@@ -1239,12 +1291,14 @@ export function renderBasisGuardHtml(payload) {
     proofList.forEach((p) => {
       const isRejection = p.expected_error_code != null;
       const ok = Boolean(p.rejected_as_expected);
+      const outcomeText = String(p.expected_outcome || (isRejection ? 'Custom(' + p.expected_error_code + ')' : 'PASS'));
+      const isHybridPass = isRejection && /->\s*PASS/i.test(outcomeText);
       tbody.appendChild(
         el('tr', null, [
           el('td', { textContent: p.label }),
-          el('td', { className: isRejection ? 'neg' : 'pos', textContent: isRejection ? 'Custom(' + p.expected_error_code + ')' : String(p.expected_outcome || 'PASS') }),
+          el('td', { className: isHybridPass ? 'pos' : (isRejection ? 'neg' : 'pos'), textContent: outcomeText }),
           el('td', { textContent: String(p.units_consumed ?? 'n/a') }),
-          el('td', null, [el('span', { className: 'badge ' + (ok ? 'GREEN' : 'RED'), textContent: ok ? (isRejection ? 'REJECTED' : 'PASSED') : 'FAIL' })]),
+          el('td', null, [el('span', { className: 'badge ' + (ok ? 'GREEN' : 'RED'), textContent: ok ? (isHybridPass ? 'PROVEN' : isRejection ? 'REJECTED' : 'PASSED') : 'FAIL' })]),
         ]),
       );
     });
@@ -1359,7 +1413,7 @@ export function renderBasisGuardHtml(payload) {
         const vestedNav = fullAssets > curLocked ? fullAssets - curLocked : 0n;
         rows.push(['BasisGuardVault (BGV2 224B)', 'liquid=' + liq + ' | allocated=' + alloc + ' | locked=' + curLocked + ' | vestedNAV=' + vestedNav + ' | shares=' + totShares]);
       } else {
-        rows.push(['BasisGuardVault (BGV2 224B)', 'Awaiting v2 Devnet deploy (compiled 132.9 KB ELF ready)']);
+        rows.push(['BasisGuardVault (BGV2 224B)', 'Awaiting v2 Devnet deploy (compiled ' + fmtKiB(V2_META.elf_bytes || 132880) + ' ELF ready)']);
       }
 
       const mU8 = acctMap.market;
@@ -1374,7 +1428,7 @@ export function renderBasisGuardHtml(payload) {
         const rel = readI64(mDv, 160);
         rows.push(['BasisMarket (BGM2 224B)', 'outcome=' + (outNames[mU8[7]] || mU8[7]) + ' | YES=' + yPool + ' (' + yesPct + '%) / NO=' + nPool + ' | target=' + tgt + 'bps realized=' + rel + 'bps']);
       } else {
-        rows.push(['BasisMarket (BGM2 224B)', 'Awaiting v2 Devnet deploy (compiled 132.9 KB ELF ready)']);
+        rows.push(['BasisMarket (BGM2 224B)', 'Awaiting v2 Devnet deploy (compiled ' + fmtKiB(V2_META.elf_bytes || 132880) + ' ELF ready)']);
       }
 
       const nU8 = acctMap.nonce;
@@ -1518,7 +1572,7 @@ export function renderBasisGuardHtml(payload) {
         const v2Wire = encodeIx06(validUntil, 1, 1034, -80, 11500, 40000, 500, 1, true);
         const rows = [
           ['Scenario', '0x04 EmergencyPause -> 0x06 REDUCE_ONLY (v2 mode=1)'],
-          ['Execution Mode', 'DETERMINISTIC v2 PREVIEW (v2 132.9 KB ELF compiled & 23/23 Rust proven; awaiting Devnet deploy)'],
+          ['Execution Mode', 'DETERMINISTIC v2 PREVIEW (v2 ' + fmtKiB(V2_META.elf_bytes || 132880) + ' ELF compiled & 23/23 Rust proven; awaiting Devnet deploy)'],
           ['Encoded v2 Wire (28B)', u8ToHex(v2Wire)],
           ['Expected v2 SVM Outcome', 'PASS (err: null) — REDUCE_ONLY unwind bypasses pause, stale checkpoint & caps while enforcing non-revoked signer + durable-nonce rejection'],
         ];
@@ -1689,17 +1743,27 @@ export function renderBasisGuardHtml(payload) {
     const hlDragPct = interpBySize(calcSize, 'hl_withdraw_and_bridge_drag_pct');
     const multiDragPct = calcSize < 2000 ? 0 : interpBySize(calcSize, 'multi_explicit_drag_pct');
 
-    const pacDd = interpBySize(calcSize, 'pacifica_max_dd_pct');
-    const hlDd = interpBySize(calcSize, 'hl_max_dd_pct');
-    const multiDd = calcSize < 2000 ? 0 : interpBySize(calcSize, 'multi_max_dd_pct');
+    const pickDd = (takerField, makerField) => {
+      const val = calcTier === 'maker' ? interpBySize(calcSize, makerField) : interpBySize(calcSize, takerField);
+      return Number.isFinite(val) ? val : interpBySize(calcSize, makerField);
+    };
+    const pacDd = pickDd('pacifica_taker_max_dd_pct', 'pacifica_max_dd_pct');
+    const hlDd = pickDd('hl_taker_max_dd_pct', 'hl_max_dd_pct');
+    const multiDd = calcSize < 2000 ? 0 : pickDd('multi_taker_max_dd_pct', 'multi_max_dd_pct');
 
     const isNoSweep = calcLev === 'nosweep45';
     const hlApr = isNoSweep ? noSweepHl.apr_pct : hlAprSweep;
     const b50 = BENCH.account_size_truth_table.usd_50000;
+    const isExact50k = calcSize >= 50000;
+    const isInterp50k = calcSize > 10000 && calcSize < 50000;
     const depthTag =
-      calcSize > 10000 && b50
+      isExact50k && b50
         ? ' + live $35k Jup ' + b50.spot_one_way_bps.toFixed(2) + 'bp / $50k L2 sweep'
-        : '';
+        : isInterp50k && b50
+          ? ' + interpolated toward $50k L2 depth ($35k Jup ' + b50.spot_one_way_bps.toFixed(2) + 'bp)'
+          : '';
+    const pacDepthSuffix = isExact50k ? ', $50k L2 depth' : isInterp50k ? ', interpolated toward $50k L2 depth' : '';
+    const hlDepthSuffix = isExact50k ? ', $50k depth' : isInterp50k ? ', interpolated toward $50k L2 depth' : '';
 
     const bannerText = isNoSweep
       ? 'STRESS ACTIVE: NoSweep Kamino-borrow mode breaches Kamino 73% JitoSOL LTV (' +
@@ -1737,7 +1801,7 @@ export function renderBasisGuardHtml(payload) {
         apr: isNoSweep ? noSweepPac.apr_pct : pacApr,
         drag: isNoSweep
           ? fmtStressBorrow(noSweepPac)
-          : '-' + pacDragPct.toFixed(3) + '% (' + nb.pacifica_withdrawals + ' x $1, $0 bridge' + (calcSize > 10000 ? ', $50k L2 depth' : '') + ')',
+          : '-' + pacDragPct.toFixed(3) + '% (' + nb.pacifica_withdrawals + ' x $1, $0 bridge' + pacDepthSuffix + ')',
         wf: isNoSweep ? 'LIQUIDATED' : fmtWf(interpBySize(calcSize, pH1Key), interpBySize(calcSize, pH2Key)),
         dd: isNoSweep ? noSweepPac.max_dd_pct : pacDd,
         ok: !isNoSweep && calcSize >= 2000 && pacApr > liveKamApy,
@@ -1748,7 +1812,7 @@ export function renderBasisGuardHtml(payload) {
         apr: hlApr,
         drag: isNoSweep
           ? fmtStressBorrow(noSweepHl)
-          : '-' + hlDragPct.toFixed(3) + '% (' + nb.hl_withdrawals + ' x $1 + Relay' + (calcSize > 10000 ? ', $50k depth' : '') + ')',
+          : '-' + hlDragPct.toFixed(3) + '% (' + nb.hl_withdrawals + ' x $1 + Relay' + hlDepthSuffix + ')',
         wf: isNoSweep ? 'LIQUIDATED' : fmtWf(interpBySize(calcSize, hH1Key), interpBySize(calcSize, hH2Key)),
         dd: isNoSweep ? noSweepHl.max_dd_pct : hlDd,
         ok: !isNoSweep && calcSize >= 2000 && hlApr > liveKamApy,
@@ -1760,7 +1824,7 @@ export function renderBasisGuardHtml(payload) {
           ? fmtStressBorrow(noSweepMulti)
           : calcSize < 2000
             ? '0.00% (Kamino-only < $2k)'
-            : '-' + multiDragPct.toFixed(3) + '% (' + nb.multi_pac_withdrawals + 'P/' + nb.multi_hl_withdrawals + 'H)',
+            : '-' + multiDragPct.toFixed(3) + '% (' + nb.multi_pac_withdrawals + 'P/' + nb.multi_hl_withdrawals + 'H' + pacDepthSuffix + ')',
         wf: isNoSweep ? 'LIQUIDATED' : calcSize < 2000 ? '0.00% / 0.00%' : fmtWf(interpBySize(calcSize, mH1Key), interpBySize(calcSize, mH2Key)),
         dd: isNoSweep ? noSweepMulti.max_dd_pct : multiDd,
         ok: !isNoSweep && calcSize >= 2000 && multiAprSweep > liveKamApy,

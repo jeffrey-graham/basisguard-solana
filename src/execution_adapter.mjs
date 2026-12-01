@@ -1344,6 +1344,17 @@ export function planSolanaCarryExecution({
     );
   }
 
+  if (!guardianState || guardianState.version !== STATE_VERSION || (guardianState.magic && guardianState.magic !== PDA_SPEC.GUARDIAN.magic)) {
+    throw new Error(
+      `Unsupported GuardianState version=${guardianState?.version} magic=${guardianState?.magic ?? 'unknown'}: BasisGuard v2 planner requires BGG2 v2 state (version=${STATE_VERSION}).`,
+    );
+  }
+  if (vaultState && (vaultState.version !== STATE_VERSION || (vaultState.magic && vaultState.magic !== PDA_SPEC.VAULT.magic))) {
+    throw new Error(
+      `Unsupported VaultState version=${vaultState?.version} magic=${vaultState?.magic ?? 'unknown'}: BasisGuard v2 planner requires BGV2 v2 state (version=${STATE_VERSION}).`,
+    );
+  }
+
   let accountUsdBig;
   if (typeof accountUsd === 'bigint') {
     accountUsdBig = toBigU64(accountUsd, 'accountUsd');
@@ -1357,22 +1368,19 @@ export function planSolanaCarryExecution({
   const winSecs = Number.isFinite(Number(validWindowSecs)) ? Math.max(1, Math.min(300, Math.floor(Number(validWindowSecs)))) : 180;
   const validUntilTs = now + BigInt(winSecs);
 
-  // Verify constitutional policy integrity on the decoded Guardian state
-  const policyCheck =
-    guardianState.version === 2
-      ? validatePolicyParams({
-          operator: guardianState.operator_revoked ? guardianState.admin : guardianState.operator,
-          max_spread_bps: guardianState.max_spread_bps,
-          max_abs_basis_bps: guardianState.max_abs_basis_bps,
-          max_notional_drift_bps: guardianState.max_notional_drift_bps,
-          max_perp_leverage_bps: guardianState.max_perp_leverage_bps,
-          min_account_usd: guardianState.min_account_usd,
-          allowed_venue_mask: guardianState.allowed_venue_mask,
-          min_cp_prob_bps: guardianState.min_cp_prob_bps,
-          max_cp_age_secs: guardianState.max_cp_age_secs,
-          timelock_secs: guardianState.timelock_secs,
-        })
-      : { ok: true };
+  // Verify constitutional policy integrity on the decoded v2 Guardian state
+  const policyCheck = validatePolicyParams({
+    operator: guardianState.operator_revoked ? guardianState.admin : guardianState.operator,
+    max_spread_bps: guardianState.max_spread_bps,
+    max_abs_basis_bps: guardianState.max_abs_basis_bps,
+    max_notional_drift_bps: guardianState.max_notional_drift_bps,
+    max_perp_leverage_bps: guardianState.max_perp_leverage_bps,
+    min_account_usd: guardianState.min_account_usd,
+    allowed_venue_mask: guardianState.allowed_venue_mask,
+    min_cp_prob_bps: guardianState.min_cp_prob_bps,
+    max_cp_age_secs: guardianState.max_cp_age_secs,
+    timelock_secs: guardianState.timelock_secs,
+  });
 
   const intentPayload = {
     validUntilTs,
@@ -1396,9 +1404,9 @@ export function planSolanaCarryExecution({
     warnings.push('NON_SOLANA_NATIVE_VENUE: Solana-native execution prioritizes Pacifica (0 bridge fees); HL requires cross-chain Relay bridge.');
   }
 
-  const guardianSeed = guardianState.version === 1 ? PDA_SPEC.GUARDIAN_V1.seed : PDA_SPEC.GUARDIAN.seed;
-  const guardianPda = deriveGuardianPda(programId, guardianState.pda_seed_key || guardianState.admin, guardianSeed);
-  const vaultPda = mint ? deriveVaultPda(programId, guardianPda.address, mint) : null;
+  const guardianPda = deriveGuardianPda(programId, guardianState.pda_seed_key || guardianState.admin, PDA_SPEC.GUARDIAN.seed);
+  const effectiveMint = mint ?? vaultState?.mint ?? null;
+  const vaultPda = effectiveMint ? deriveVaultPda(programId, guardianPda.address, effectiveMint) : null;
 
   const instructions = [];
   if (policyCheck.ok && gateResult.ok) {
@@ -1418,6 +1426,8 @@ export function planSolanaCarryExecution({
   }
 
   const vaultChecks = [];
+  let effectiveVaultForWithdraw = vaultState;
+  let effectiveOnchainBalForWithdraw = onchainTokenBalRaw;
   if (vaultState && vaultAllocateRaw != null) {
     const allocAmt = toBigU64(vaultAllocateRaw, 'vaultAllocateRaw');
     if (mode !== INTENT_MODE.OPEN) {
@@ -1464,6 +1474,14 @@ export function planSolanaCarryExecution({
       };
       vaultChecks.push(allocCheck);
       if (allocCheck.ok) {
+        effectiveVaultForWithdraw = {
+          ...vaultState,
+          managed_liquid_raw: managedLiq - allocAmt,
+          allocated_raw: newAlloc,
+        };
+        if (onchainTokenBalRaw != null) {
+          effectiveOnchainBalForWithdraw = toBigU64(onchainTokenBalRaw, 'onchainTokenBalRaw') - allocAmt;
+        }
         const ix12 = encodeVaultAllocate({
           validUntilTs,
           amountRaw: allocAmt,
@@ -1487,17 +1505,28 @@ export function planSolanaCarryExecution({
   }
 
   if (vaultState && vaultWithdrawShares != null) {
-    const wdPreview = previewWithdrawPayout(vaultWithdrawShares, vaultState, now, { onchainTokenBalRaw });
-    warnings.push(...wdPreview.warnings);
-    const wdCheck = { action: 'VAULT_WITHDRAW', ...wdPreview };
+    let wdPreview;
+    if (usesDurableNonce) {
+      wdPreview = { ...fail(ERRORS.ERR_DURABLE_NONCE_FORBIDDEN, 'Durable-nonce AdvanceNonceAccount forbidden'), payout: 0n, warnings: [] };
+    } else if (now <= 0n) {
+      wdPreview = { ...fail(ERRORS.ERR_INVALID_CLOCK, 'Invalid clock timestamp <= 0'), payout: 0n, warnings: [] };
+    } else {
+      wdPreview = previewWithdrawPayout(vaultWithdrawShares, effectiveVaultForWithdraw, now, {
+        onchainTokenBalRaw: effectiveOnchainBalForWithdraw,
+      });
+    }
+    warnings.push(...(wdPreview.warnings || []));
+    const wdCheck = { action: 'VAULT_WITHDRAW', pause_safe: true, ...wdPreview };
     vaultChecks.push(wdCheck);
-    if (policyCheck.ok && gateResult.ok && wdPreview.ok) {
+    // On-chain 0x14 VaultWithdraw is permissionless and pause-safe (bypasses OFF_PAUSED & validate_open_gate)
+    if (wdPreview.ok) {
       const ix14 = encodeVaultWithdraw({ validUntilTs, sharesToBurn: vaultWithdrawShares });
       instructions.push({
         tag: '0x14',
         name: 'VaultWithdraw',
         program_id: programId,
         vault_pda: vaultPda?.address || null,
+        pause_safe: true,
         wire_len: ix14.length,
         wire_hex: Buffer.from(ix14).toString('hex'),
       });
@@ -1543,6 +1572,109 @@ export function planSolanaCarryExecution({
       guardian_bump: guardianPda.bump,
       vault_pda: vaultPda?.address || null,
       vault_bump: vaultPda?.bump ?? null,
+    },
+    instructions,
+    warnings,
+  };
+}
+
+/**
+ * Permissionless, pause-safe `0x14 VaultWithdraw` dry-run planner matching `vault.rs:process_vault_withdraw`.
+ * Any depositor with vault shares can redeem liquid vested assets even while the Guardian is paused
+ * or without operator privileges (still enforces durable-nonce rejection, fresh clock, orphan guard & vesting).
+ */
+export function planVaultWithdraw({
+  programId,
+  guardianState,
+  vaultState,
+  depositor,
+  mint = vaultState?.mint ?? null,
+  sharesToBurn,
+  receiptShares = null,
+  nowTs,
+  onchainTokenBalRaw = null,
+  validWindowSecs = 180,
+  usesDurableNonce = false,
+  broadcast = false,
+  liveSpendUsd = 0,
+}) {
+  const spendNum = Number(liveSpendUsd);
+  if (!DRY_RUN_ONLY || broadcast || !Number.isFinite(spendNum) || spendNum !== 0) {
+    throw new Error(
+      'DRY_RUN_ONLY guardrail violation: BasisGuard execution adapter forbids live mainnet signing/broadcasting ($0 spend invariant).',
+    );
+  }
+  if (!guardianState || guardianState.version !== STATE_VERSION || (guardianState.magic && guardianState.magic !== PDA_SPEC.GUARDIAN.magic)) {
+    throw new Error(
+      `Unsupported GuardianState version=${guardianState?.version} magic=${guardianState?.magic ?? 'unknown'}: planVaultWithdraw requires BGG2 v2 state (version=${STATE_VERSION}).`,
+    );
+  }
+  if (!vaultState || vaultState.version !== STATE_VERSION || (vaultState.magic && vaultState.magic !== PDA_SPEC.VAULT.magic)) {
+    throw new Error(
+      `Unsupported VaultState version=${vaultState?.version} magic=${vaultState?.magic ?? 'unknown'}: planVaultWithdraw requires BGV2 v2 state (version=${STATE_VERSION}).`,
+    );
+  }
+
+  const now = toBigI64(nowTs, 'nowTs');
+  const winSecs = Number.isFinite(Number(validWindowSecs)) ? Math.max(1, Math.min(300, Math.floor(Number(validWindowSecs)))) : 180;
+  const validUntilTs = now + BigInt(winSecs);
+  const sharesBig = toBigU64(sharesToBurn, 'sharesToBurn');
+
+  const guardianPda = deriveGuardianPda(programId, guardianState.pda_seed_key || guardianState.admin, PDA_SPEC.GUARDIAN.seed);
+  const vaultPda = mint ? deriveVaultPda(programId, guardianPda.address, mint) : null;
+  const receiptPda = vaultPda && depositor ? deriveReceiptPda(programId, vaultPda.address, depositor) : null;
+
+  let wdPreview;
+  if (usesDurableNonce) {
+    wdPreview = { ...fail(ERRORS.ERR_DURABLE_NONCE_FORBIDDEN, 'Durable-nonce AdvanceNonceAccount forbidden'), payout: 0n, warnings: [] };
+  } else if (now <= 0n) {
+    wdPreview = { ...fail(ERRORS.ERR_INVALID_CLOCK, 'Invalid clock timestamp <= 0'), payout: 0n, warnings: [] };
+  } else if (receiptShares != null && sharesBig > toBigU64(receiptShares, 'receiptShares')) {
+    wdPreview = {
+      ok: false,
+      errorCode: null,
+      errorName: 'InsufficientFunds',
+      reason: `Requested shares (${sharesBig}) exceed depositor receipt shares (${receiptShares})`,
+      payout: 0n,
+      warnings: [],
+    };
+  } else {
+    wdPreview = previewWithdrawPayout(sharesBig, vaultState, now, { onchainTokenBalRaw });
+  }
+
+  const warnings = [...(wdPreview.warnings || [])];
+  const instructions = [];
+  if (wdPreview.ok) {
+    const ix14 = encodeVaultWithdraw({ validUntilTs, sharesToBurn: sharesBig });
+    instructions.push({
+      tag: '0x14',
+      name: 'VaultWithdraw',
+      program_id: programId,
+      depositor: depositor || null,
+      vault_pda: vaultPda?.address || null,
+      receipt_pda: receiptPda?.address || null,
+      pause_safe: true,
+      permissionless: true,
+      wire_len: ix14.length,
+      wire_hex: Buffer.from(ix14).toString('hex'),
+    });
+  }
+
+  return {
+    dry_run_only: DRY_RUN_ONLY,
+    mainnet_spend_usd: 0,
+    permissionless: true,
+    pause_safe: true,
+    guardian_paused: Boolean(guardianState.paused),
+    approved: Boolean(wdPreview.ok),
+    vault_check: { action: 'VAULT_WITHDRAW', pause_safe: true, ...wdPreview },
+    pdas: {
+      guardian_pda: guardianPda.address,
+      guardian_bump: guardianPda.bump,
+      vault_pda: vaultPda?.address || null,
+      vault_bump: vaultPda?.bump ?? null,
+      receipt_pda: receiptPda?.address || null,
+      receipt_bump: receiptPda?.bump ?? null,
     },
     instructions,
     warnings,

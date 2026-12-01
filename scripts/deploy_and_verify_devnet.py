@@ -1322,6 +1322,8 @@ def deploy_sbf_binary(
         elf_bytes = f.read()
     if elf_bytes[:4] != b"\x7fELF":
         raise ValueError(f"{so_path} is not a valid ELF binary")
+    if any(m not in elf_bytes for m in (GUARDIAN_MAGIC, VAULT_MAGIC, MARKET_MAGIC)):
+        raise ValueError(f"{so_path} is missing BasisGuard v2 magics (BGG2/BGV2/BGM2); refusing to deploy wrong ELF")
 
     sha256_hex = hashlib.sha256(elf_bytes).hexdigest()
     dep_seed, dep_pub, dep_addr = _generate_or_load_keypair_outside_repo(deployer_keypair_path, overwrite=False)
@@ -1374,15 +1376,30 @@ def deploy_sbf_binary(
             onchain_buf_payload = raw_buf[BUFFER_METADATA_SIZE:]
             print(f"[+] Resuming existing on-chain Buffer {buf_addr} ({buf_space} bytes)")
         else:
+            buf_lamports = int(buf_info.get("lamports") or 0)
+            if buf_lamports > 0:
+                raise RuntimeError(
+                    f"Existing on-chain BPF buffer {buf_addr} holds {buf_lamports / 1e9:.6f} SOL "
+                    f"(size={len(raw_buf)}B vs expected {buf_space}B, authority_match={raw_buf[5:37] == dep_pub}). "
+                    f"Close/reclaim {buf_addr} first or pass a fresh --buffer-keypair instead of overwriting {buffer_keypair_path}."
+                )
             buf_info = None
+    elif buf_info and int(buf_info.get("lamports") or 0) > 0:
+        buf_lamports = int(buf_info.get("lamports") or 0)
+        raise RuntimeError(
+            f"Existing on-chain account {buf_addr} (owner={buf_info.get('owner')}) holds "
+            f"{buf_lamports / 1e9:.6f} SOL; reclaim it first or pass a fresh --buffer-keypair."
+        )
+    else:
+        buf_info = None
 
     if not buf_info:
         needed = buf_rent + progdata_rent + prog_rent + 30_000_000
         bal = maybe_request_devnet_airdrop(rpc_url, dep_addr, needed)
-        if bal < buf_rent + prog_rent + 15_000_000:
+        if bal < needed:
             raise RuntimeError(
                 f"Insufficient Devnet SOL on deployer {dep_addr}: have {bal / 1e9:.6f} SOL, "
-                f"need >= {needed / 1e9:.6f} SOL for {len(elf_bytes)}B ELF."
+                f"need >= {needed / 1e9:.6f} SOL peak rent+fees for {len(elf_bytes)}B ELF."
             )
         buf_seed, buf_pub, buf_addr = _generate_or_load_keypair_outside_repo(buffer_keypair_path, overwrite=True)
         bh_str, _ = _get_latest_blockhash(rpc_url)
@@ -1435,7 +1452,13 @@ def deploy_sbf_binary(
         print(f"    Confirmed batch through {last_lbl}: {last_sig}")
 
     needed_deploy = progdata_rent + prog_rent + 10_000_000
-    maybe_request_devnet_airdrop(rpc_url, dep_addr, needed_deploy)
+    bal_dep = maybe_request_devnet_airdrop(rpc_url, dep_addr, needed_deploy)
+    if bal_dep < needed_deploy:
+        raise RuntimeError(
+            f"Insufficient Devnet SOL on deployer {dep_addr} before DeployWithMaxDataLen: "
+            f"have {bal_dep / 1e9:.6f} SOL, need >= {needed_deploy / 1e9:.6f} SOL "
+            f"(buffer {buf_addr} is preserved on-chain and will resume automatically once funded)."
+        )
 
     bh_str, _ = _get_latest_blockhash(rpc_url)
     bh = b58decode(bh_str)
@@ -1860,6 +1883,10 @@ def run_live_svm_security_proofs(
     )
 
     # Proof 12: Stale (`6022`) or Missing (`6021`) RegimeCheckpoint Gate
+    chain_ts = _get_chain_timestamp(rpc_url)
+    ok_open_ix = encode_validate_execution_intent(chain_ts + 180, VENUE_PACIFICA, 2, -5, 10_200, 23_300, 10_000, INTENT_MODE_OPEN)
+    ok_ro_ix = encode_validate_execution_intent(chain_ts + 180, VENUE_PACIFICA, 1034, -80, 11_500, 40_000, 500, INTENT_MODE_REDUCE_ONLY)
+    pause_ix = encode_ts_only_ix(IX_EMERGENCY_PAUSE, chain_ts + 180)
     cp_age = chain_ts - int(decoded_guardian.get("checkpoint_ts") or 0)
     max_cp_age = int(decoded_guardian.get("max_cp_age_secs") or 3_600)
     if int(decoded_guardian.get("checkpoint_count") or 0) > 0 and cp_age > max_cp_age:
@@ -2096,6 +2123,7 @@ def run_live_svm_security_proofs(
             (ix_sv_bytes, False, False),
         ]
         # Immediate simulated full exit blocked by vesting (`0x13(+yield) + 0x14(all_shares)` -> Custom 6026)
+        chain_ts = _get_chain_timestamp(rpc_url)
         p18_vest_block = _sim_ixs(
             "0x13 VaultReturn(+yield) -> 0x14 Immediate Full Withdraw Blocked by Yield Vesting (Custom 6026)",
             [
@@ -2105,9 +2133,18 @@ def run_live_svm_security_proofs(
             {"InstructionError": [1, {"Custom": ERR_INSUFFICIENT_LIQUIDITY}]},
         )
 
-        # Wait past 3s vesting window and redeem half shares cleanly on-chain (leaving live BGV2 active for explorer!)
-        time.sleep(5.0)
-        chain_ts = _get_chain_timestamp(rpc_url)
+        # Deterministically poll Devnet SysvarC1ock past yield vesting unlock before post-vesting 0x14 VaultWithdraw
+        vest_unlock_ts = int(v_state_mid["yield_lock_ts"]) + int(v_state_mid["yield_vesting_secs"]) + 1
+        vest_deadline = time.time() + 60.0
+        while True:
+            chain_ts = _get_chain_timestamp(rpc_url)
+            if chain_ts >= vest_unlock_ts:
+                break
+            if time.time() >= vest_deadline:
+                raise TimeoutError(
+                    f"Timed out waiting for Devnet clock ({chain_ts}) >= yield vesting unlock ({vest_unlock_ts})"
+                )
+            time.sleep(1.0)
         bh_str, _ = _get_latest_blockhash(rpc_url)
         tx_wd = build_legacy_tx(
             (dep_seed, dep_pub),
@@ -2120,6 +2157,11 @@ def run_live_svm_security_proofs(
                 _rpc(rpc_url, {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [vault_pda_addr, {"encoding": "base64", "commitment": "confirmed"}]})["result"]["value"]["data"][0]
             )
         )
+        if int(v_post["locked_yield_raw"]) != 0:
+            raise RuntimeError(
+                f"Expected post-vesting vault locked_yield_raw == 0, got {v_post['locked_yield_raw']} "
+                f"(yield_lock_ts={v_post['yield_lock_ts']}, vest_unlock_ts={vest_unlock_ts})"
+            )
 
         proofs["vault_lifecycle_loss_return_vesting_and_withdraw"] = {
             "label": "Full SPL BGV2 Lifecycle (0x10->0x11->0x12->Paused 0x15/6033->0x13(+yield)->0x14 6026 Vesting Block->Post-Vesting PASS)",
