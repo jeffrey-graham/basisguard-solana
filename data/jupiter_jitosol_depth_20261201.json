@@ -1,0 +1,40 @@
+{
+  "captured_at_utc": "2026-12-01T13:43:55Z",
+  "quotes": {
+    "usd_1000": {
+      "notional_usd": 1000,
+      "jitosol_out_lamports": 10392404356,
+      "usdc_back": 999.8583,
+      "round_trip_bps": 1.4175,
+      "one_way_bps": 0.7087
+    },
+    "usd_10000": {
+      "notional_usd": 10000,
+      "jitosol_out_lamports": 103920340337,
+      "usdc_back": 9997.4765,
+      "round_trip_bps": 2.5235,
+      "one_way_bps": 1.2618
+    },
+    "usd_35000": {
+      "notional_usd": 35000,
+      "jitosol_out_lamports": 363733695227,
+      "usdc_back": 34988.3539,
+      "round_trip_bps": 3.3275,
+      "one_way_bps": 1.6637
+    },
+    "usd_50000": {
+      "notional_usd": 50000,
+      "jitosol_out_lamports": 519569944754,
+      "usdc_back": 49978.8526,
+      "round_trip_bps": 4.2295,
+      "one_way_bps": 2.1147
+    },
+    "usd_100000": {
+      "notional_usd": 100000,
+      "jitosol_out_lamports": 1038917274334,
+      "usdc_back": 99947.123,
+      "round_trip_bps": 5.2877,
+      "one_way_bps": 2.6438
+    }
+  }
+}

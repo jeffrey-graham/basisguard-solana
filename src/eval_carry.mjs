@@ -13,7 +13,7 @@
  *     against real time-varying Kamino, forward 4.09%, and forward 5.00% hurdles.
  */
 
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
@@ -29,6 +29,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, '..');
 export const DEFAULT_DATASET_PATH = join(REPO_ROOT, 'data', 'carry_365d_aligned.json.gz');
 export const DEFAULT_BENCHMARK_OUT = join(REPO_ROOT, 'data', 'stage1_jitosol_carry_v1.json');
+export const DEFAULT_SHADOW_24H_PATH = join(REPO_ROOT, 'data', 'stage2_shadow_24h_v2_20261130.json');
+export const DEFAULT_JUP_DEPTH_PATH = join(REPO_ROOT, 'data', 'jupiter_jitosol_depth_20261201.json');
 
 const HOURS_PER_YEAR = 8760;
 
@@ -175,14 +177,21 @@ export function simulateCarry(rows, opts = {}) {
   const leverageMode = opts.leverageMode || 'sweep_10';
   const executionTier = opts.executionTier || 'maker'; // 'maker' | 'blended' | 'taker'
   const rtBpsOverride = opts.rtBps;
+  const perpExtraImpactBpsByVenue = opts.perpExtraImpactBpsByVenue || {};
+  const perpBpsFor = (venue, tier = executionTier) => {
+    const base = perpOneWayBpsForVenue(venue, tier, rtBpsOverride);
+    if (rtBpsOverride === 0) return 0;
+    const extra = Number(perpExtraImpactBpsByVenue[venue] || 0);
+    return base + (Number.isFinite(extra) && extra > 0 ? extra : 0);
+  };
   const spotLegOneWayBps =
     rtBpsOverride === 0
       ? 0
       : opts.spotLegOneWayBps != null
         ? opts.spotLegOneWayBps
         : rtBpsOverride != null
-          ? Math.max(0.5, (rtBpsOverride - 2 * perpOneWayBpsForVenue('PAC', executionTier, rtBpsOverride)) / 2)
-          : 1.1; // 2.2 bps RT Jupiter USDC <-> JitoSOL (matches live $10k quote)
+          ? Math.max(0.5, (rtBpsOverride - 2 * perpBpsFor('PAC', executionTier)) / 2)
+          : 1.1; // 2.2 bps RT Jupiter USDC <-> JitoSOL (matches live $7k-$10k quote curve)
 
   const explicitBridgeFees = opts.explicitBridgeFees ?? true;
   const hlWithdrawFeeUsd = explicitBridgeFees ? (opts.hlWithdrawFeeUsd ?? cfg.hlWithdrawFeeUsd) : 0;
@@ -280,7 +289,7 @@ export function simulateCarry(rows, opts = {}) {
     if (enteringCarry) {
       const entryScale = leverageMode === 'no_sweep' ? 1.0 : w;
       const entryNotional = entryScale * equity;
-      const perpBps = perpOneWayBpsForVenue(targetState, executionTier, rtBpsOverride);
+      const perpBps = perpBpsFor(targetState);
       let feeUsd = entryNotional * ((perpBps + spotLegOneWayBps) / 10_000);
 
       // Strictly additive halfSpread on top of exchange fees if entering PAC unprotected during spread spike
@@ -347,7 +356,7 @@ export function simulateCarry(rows, opts = {}) {
       roundTrips++;
     } else if (exitingToKamino) {
       const exitNotional = shortNotionalUsd;
-      const perpBps = perpOneWayBpsForVenue(state, executionTier, rtBpsOverride);
+      const perpBps = perpBpsFor(state);
       let feeUsd = exitNotional * ((perpBps + spotLegOneWayBps) / 10_000);
 
       // Strictly additive halfSpread on top of exchange taker fee for unprotected Pacifica vacuum exit!
@@ -412,8 +421,8 @@ export function simulateCarry(rows, opts = {}) {
       prevBasis = 0;
     } else if (switchingVenue) {
       const switchNotional = shortNotionalUsd;
-      const closePerpBps = perpOneWayBpsForVenue(state, executionTier, rtBpsOverride);
-      const openPerpBps = perpOneWayBpsForVenue(targetState, executionTier, rtBpsOverride);
+      const closePerpBps = perpBpsFor(state);
+      const openPerpBps = perpBpsFor(targetState);
       const targetSpotAfter = leverageMode === 'no_sweep' ? equity : w * equity;
       const spotRebalDelta = Math.abs(jitoUsd - targetSpotAfter);
       let feeUsd =
@@ -601,7 +610,7 @@ export function simulateCarry(rows, opts = {}) {
             ? Math.min(0, Math.max(dP_low, borrowedUsdc / (kaminoLiqLtv * jitoPre) - 1))
             : dP_low;
         const perpPnlHonest = Math.min(-shortPre * dpLtvTrigger, -shortPre * dP);
-        const perpTakerBps = perpOneWayBpsForVenue(state, 'taker', rtBpsOverride);
+        const perpTakerBps = perpBpsFor(state, 'taker');
         const perpCloseFee = shortPre * (1 + Math.max(dpLtvTrigger, dP)) * (perpTakerBps / 10_000);
         const perpSalvage = Math.max(
           0,
@@ -664,7 +673,7 @@ export function simulateCarry(rows, opts = {}) {
             } else {
               const deltaUsd = Math.abs(jitoUsd - targetJito);
               const deltaMargin = perpMarginUsd - targetMargin; // >0 => pulling USDC out of perp venue
-              const perpBps = perpOneWayBpsForVenue(state, executionTier, rtBpsOverride);
+              const perpBps = perpBpsFor(state);
               let sweepCost = deltaUsd * ((perpBps + spotLegOneWayBps) / 10_000);
               if (state === 'PAC' && !cfg.enableCircuitBreaker) {
                 const spBps = pacSpreadBps(row);
@@ -845,7 +854,7 @@ export function simulateCarry(rows, opts = {}) {
     equitySeries.slice(mid),
   );
 
-  const repPerpBps = perpOneWayBpsForVenue(cfg.venueMode === 'PAC' ? 'PAC' : 'HL', executionTier, rtBpsOverride);
+  const repPerpBps = perpBpsFor(cfg.venueMode === 'PAC' ? 'PAC' : 'HL', executionTier);
   const repRtBps = rtBpsOverride != null ? rtBpsOverride : roundNum(2 * repPerpBps + 2 * spotLegOneWayBps, 2);
 
   return {
@@ -858,9 +867,10 @@ export function simulateCarry(rows, opts = {}) {
       account_usd: accountUsd,
       execution_tier: executionTier,
       rt_bps: repRtBps,
-      hl_perp_one_way_bps: perpOneWayBpsForVenue('HL', executionTier, rtBpsOverride),
-      pac_perp_one_way_bps: perpOneWayBpsForVenue('PAC', executionTier, rtBpsOverride),
-      spot_one_way_bps: spotLegOneWayBps,
+      hl_perp_one_way_bps: roundNum(perpBpsFor('HL', executionTier), 4),
+      pac_perp_one_way_bps: roundNum(perpBpsFor('PAC', executionTier), 4),
+      perp_extra_impact_bps_by_venue: { ...perpExtraImpactBpsByVenue },
+      spot_one_way_bps: roundNum(spotLegOneWayBps, 4),
       explicit_bridge_fees: explicitBridgeFees,
       hl_withdraw_fee_usd: hlWithdrawFeeUsd,
       hl_bridge_in_bps: hlBridgeInBps,
@@ -1071,11 +1081,77 @@ export function runFullStage1Benchmark(dataset, { outPath = DEFAULT_BENCHMARK_OU
   core.pac_70_ema336_maker.next_bar_fill_apr_pct = nextBarPac.full_365d_vs_kamino_real.annualized_return_pct;
   core.multi_70_ema336_maker.next_bar_fill_apr_pct = nextBarMulti.full_365d_vs_kamino_real.annualized_return_pct;
 
-  // 3. Account-Size Truth Table ($200 / $500 / $1,900 / $2,000 / $10,000) with real PAC $1 + HL $1 + Relay bridge fees
+  // 3. Live Measured Depth Anchors (24h Soak #3 + Dec 1 Jupiter JitoSOL/USDC depth curve)
+  //    & Account-Size Truth Table ($200 / $500 / $1,900 / $2,000 / $10,000 / $50,000)
+  const shadow24h = existsSync(DEFAULT_SHADOW_24H_PATH)
+    ? JSON.parse(readFileSync(DEFAULT_SHADOW_24H_PATH, 'utf8'))
+    : null;
+  const jupDepth = existsSync(DEFAULT_JUP_DEPTH_PATH)
+    ? JSON.parse(readFileSync(DEFAULT_JUP_DEPTH_PATH, 'utf8'))
+    : null;
+
+  const pac10kSweepMeanBps = roundNum(
+    ((shadow24h?.pacifica?.sweep_10k_buy_bps?.mean ?? 0.8702) +
+      (shadow24h?.pacifica?.sweep_10k_sell_bps?.mean ?? 0.8342)) /
+      2,
+    4,
+  );
+  const pac50kSweepMeanBps = roundNum(
+    ((shadow24h?.pacifica?.sweep_50k_buy_bps?.mean ?? 1.7067) +
+      (shadow24h?.pacifica?.sweep_50k_sell_bps?.mean ?? 1.683)) /
+      2,
+    4,
+  );
+  const hl10kSweepMeanBps = roundNum(
+    ((shadow24h?.hyperliquid?.sweep_10k_buy_bps?.mean ?? 0.3296) +
+      (shadow24h?.hyperliquid?.sweep_10k_sell_bps?.mean ?? 0.3322)) /
+      2,
+    4,
+  );
+  const hl50kSweepMeanBps = roundNum(
+    ((shadow24h?.hyperliquid?.sweep_50k_buy_bps?.mean ?? 0.3257) +
+      (shadow24h?.hyperliquid?.sweep_50k_sell_bps?.mean ?? 0.3258)) /
+      2,
+    4,
+  );
+  const pac50kIncrSweepBps = roundNum(Math.max(0, pac50kSweepMeanBps - pac10kSweepMeanBps), 4);
+  const hl50kIncrSweepBps = roundNum(Math.max(0, hl50kSweepMeanBps - hl10kSweepMeanBps), 4);
+
+  const liveDepthAnchors = {
+    soak_24h_source: 'data/stage2_shadow_24h_v2_20261130.json',
+    jupiter_depth_source: 'data/jupiter_jitosol_depth_20261201.json',
+    jupiter_24h_10k_one_way_bps: roundNum(shadow24h?.jupiter_jitosol_10k_quotes?.one_way_cost_bps?.mean ?? 1.2521, 4),
+    jupiter_24h_10k_samples: shadow24h?.jupiter_jitosol_10k_quotes?.samples ?? 4320,
+    jupiter_depth_curve_one_way_bps: {
+      usd_1000: roundNum(jupDepth?.quotes?.usd_1000?.one_way_bps ?? 0.7087, 4),
+      usd_10000: roundNum(jupDepth?.quotes?.usd_10000?.one_way_bps ?? 1.2618, 4),
+      usd_35000: roundNum(jupDepth?.quotes?.usd_35000?.one_way_bps ?? 1.6637, 4),
+      usd_50000: roundNum(jupDepth?.quotes?.usd_50000?.one_way_bps ?? 2.1147, 4),
+      usd_100000: roundNum(jupDepth?.quotes?.usd_100000?.one_way_bps ?? 2.6438, 4),
+    },
+    pacifica_24h_sweep_10k_mean_bps: pac10kSweepMeanBps,
+    pacifica_24h_sweep_50k_mean_bps: pac50kSweepMeanBps,
+    pacifica_50k_incremental_sweep_bps: pac50kIncrSweepBps,
+    hyperliquid_24h_sweep_10k_mean_bps: hl10kSweepMeanBps,
+    hyperliquid_24h_sweep_50k_mean_bps: hl50kSweepMeanBps,
+    hyperliquid_50k_incremental_sweep_bps: hl50kIncrSweepBps,
+  };
+
   const accountSizeMatrix = {};
-  for (const acctUsd of [200, 500, 1900, 2000, 10_000]) {
-    // Evaluate consistent production Econ-EMA-336h across all account sizes (no discontinuous hurdle overrides!)
-    // so $200/$500 honestly lose to Kamino, $1,900->$2,000->$10,000 is strictly monotonic, and MULTI routes to Kamino <$2k.
+  for (const acctUsd of [200, 500, 1900, 2000, 10_000, 50_000]) {
+    // Evaluate consistent production Econ-EMA-336h across all account sizes (no discontinuous hurdle overrides!).
+    // For $50,000 (70% spot = $35,000 JitoSOL leg), anchor strictly to measured Dec 1 Jupiter $35k quote
+    // (1.6637 bps 1-way) and 24h Soak #3 $50k L2 sweep depth (PAC +0.8427 bps incremental maker / +1.6949 bps
+    // full taker sweep; HL +0.0000 bps incremental maker / +0.3258 bps full taker sweep).
+    const is50k = acctUsd === 50_000;
+    const spotBpsForSize = is50k ? liveDepthAnchors.jupiter_depth_curve_one_way_bps.usd_35000 : undefined;
+    const makerExtraByVenue = is50k
+      ? { PAC: pac50kIncrSweepBps, HL: hl50kIncrSweepBps }
+      : undefined;
+    const takerExtraByVenue = is50k
+      ? { PAC: pac50kSweepMeanBps, HL: hl50kSweepMeanBps }
+      : undefined;
+
     const pacSim = simulateCarry(rows, {
       strategyConfig: {
         venueMode: 'PAC',
@@ -1084,6 +1160,8 @@ export function runFullStage1Benchmark(dataset, { outPath = DEFAULT_BENCHMARK_OU
         accountUsd: acctUsd,
       },
       executionTier: 'maker',
+      spotLegOneWayBps: spotBpsForSize,
+      perpExtraImpactBpsByVenue: makerExtraByVenue,
     });
     const hlSim = simulateCarry(rows, {
       strategyConfig: {
@@ -1093,10 +1171,14 @@ export function runFullStage1Benchmark(dataset, { outPath = DEFAULT_BENCHMARK_OU
         accountUsd: acctUsd,
       },
       executionTier: 'maker',
+      spotLegOneWayBps: spotBpsForSize,
+      perpExtraImpactBpsByVenue: makerExtraByVenue,
     });
     const multiSim = simulateCarry(rows, {
       strategyConfig: { venueMode: 'MULTI', emaHours: 336, spotWeight: 0.7, accountUsd: acctUsd },
       executionTier: 'maker',
+      spotLegOneWayBps: spotBpsForSize,
+      perpExtraImpactBpsByVenue: makerExtraByVenue,
     });
     const pacSimTaker = simulateCarry(rows, {
       strategyConfig: {
@@ -1106,6 +1188,8 @@ export function runFullStage1Benchmark(dataset, { outPath = DEFAULT_BENCHMARK_OU
         accountUsd: acctUsd,
       },
       executionTier: 'taker',
+      spotLegOneWayBps: spotBpsForSize,
+      perpExtraImpactBpsByVenue: takerExtraByVenue,
     });
     const hlSimTaker = simulateCarry(rows, {
       strategyConfig: {
@@ -1115,10 +1199,14 @@ export function runFullStage1Benchmark(dataset, { outPath = DEFAULT_BENCHMARK_OU
         accountUsd: acctUsd,
       },
       executionTier: 'taker',
+      spotLegOneWayBps: spotBpsForSize,
+      perpExtraImpactBpsByVenue: takerExtraByVenue,
     });
     const multiSimTaker = simulateCarry(rows, {
       strategyConfig: { venueMode: 'MULTI', emaHours: 336, spotWeight: 0.7, accountUsd: acctUsd },
       executionTier: 'taker',
+      spotLegOneWayBps: spotBpsForSize,
+      perpExtraImpactBpsByVenue: takerExtraByVenue,
     });
 
     const hlTotalCrossChainUsd =
@@ -1130,6 +1218,9 @@ export function runFullStage1Benchmark(dataset, { outPath = DEFAULT_BENCHMARK_OU
 
     accountSizeMatrix[`usd_${acctUsd}`] = {
       account_usd: acctUsd,
+      spot_one_way_bps: pacSim.config.spot_one_way_bps,
+      maker_perp_extra_impact_bps: makerExtraByVenue || { PAC: 0, HL: 0 },
+      taker_perp_extra_impact_bps: takerExtraByVenue || { PAC: 0, HL: 0 },
       pacifica_ema336_apr_pct: pacSim.full_365d_vs_kamino_real.annualized_return_pct,
       pacifica_taker_apr_pct: pacSimTaker.full_365d_vs_kamino_real.annualized_return_pct,
       pacifica_h1_ex_pct: pacSim.walk_forward_h1_bear.vs_kamino_real.excess_apr_pct,
@@ -1174,7 +1265,7 @@ export function runFullStage1Benchmark(dataset, { outPath = DEFAULT_BENCHMARK_OU
   }
 
   // 4. Stress Tests: Sweep@10% vs NoSweep (5.75% & 45% borrow spike across HL/PAC/MULTI) +
-  //    2026-02-02 1,034 bps Vacuum (explicit Taker!) + Stage-2 Harsh Friction (50/50 + exact 2h sweep lag)
+  //    2026-02-02 1,034 bps Vacuum (strictly same-tier Taker vs Taker!) + Stage-2 Harsh Friction (50/50 + exact 2h sweep lag)
   const stressSweep575 = simulateCarry(rows, {
     strategyConfig: { venueMode: 'HL', emaHours: 336, spotWeight: 0.7 },
     leverageMode: 'sweep_10',
@@ -1222,18 +1313,19 @@ export function runFullStage1Benchmark(dataset, { outPath = DEFAULT_BENCHMARK_OU
     sweepLagHours: 2,
   });
 
-  // 2026-02-02 00:00Z Pacifica 1,034.4 bps ask-book vacuum forced-exit test (Protected vs Unprotected Taker!)
+  // 2026-02-02 00:00Z Pacifica 1,034.4 bps ask-book vacuum forced-exit test:
+  // Strictly SAME-TIER (taker vs taker) so ONLY the circuit-breaker vacuum defense is measured (zero maker-vs-taker cherry-picking!).
   const vacTs = Date.parse(dataset.stats.pacifica_worst_impact_spread?.timestamp || '2026-02-02T00:00:00.000Z');
   const vacuumProtected = simulateCarry(rows, {
     strategyMode: 'always_carry',
     strategyConfig: { venueMode: 'PAC', spotWeight: 0.7, enableCircuitBreaker: true },
-    executionTier: 'maker',
+    executionTier: 'taker',
     forceVacuumExitAtTs: vacTs,
   });
   const vacuumUnprotected = simulateCarry(rows, {
     strategyMode: 'always_carry',
     strategyConfig: { venueMode: 'PAC', spotWeight: 0.7, enableCircuitBreaker: false },
-    executionTier: 'taker', // Explicitly taker for unprotected market close into vacuum!
+    executionTier: 'taker',
     forceVacuumExitAtTs: vacTs,
   });
   const vacuumEquitySavedUsd = roundNum(
@@ -1312,14 +1404,15 @@ export function runFullStage1Benchmark(dataset, { outPath = DEFAULT_BENCHMARK_OU
     dataset_file: 'data/carry-365d/carry_365d_aligned.json.gz',
     dataset_stats: dataset.stats,
     live_reference: dataset.live_reference,
+    live_depth_anchors: liveDepthAnchors,
     causality_audit: causality,
     stage1_verdict: {
       passed: stage1Pass,
       live_spend_usd: 0,
       minimum_viable_account_usd: 2000,
-      capital_gate: 'PASS_STAGE1_GATED_AT_0_USD_AWAITING_STAGE2_SHADOW',
+      capital_gate: 'PASS_STAGE1_AND_24H_STAGE2_SHADOW_GATED_AT_0_USD_AWAITING_STAGE3',
       summary: stage1Pass
-        ? `STAGE-1 PASS v2 (>= $2,000 sizing gate, $0 live spend): Parameter-free Econ-EMA-336h + kam72h + Sweep@10% + explicit HL $1/Relay (2.37/3.10 bps) & PAC $1 fees beats real Kamino (${dataset.stats.kamino_usdc_mean_apy_pct}%) AND forward 4.09% across BOTH H1 (Bear) and H2 (Recovery) on Solana-native Pacifica (+${heroPac.full_365d_vs_kamino_real.annualized_return_pct}%), cross-chain HL (+${heroHl.full_365d_vs_kamino_real.annualized_return_pct}%), and Multi-Venue Router (+${heroMulti.full_365d_vs_kamino_real.annualized_return_pct}%, next-bar audit +${heroMulti.next_bar_fill_apr_pct}%, Excess Sharpe +${heroMulti.full_365d_vs_kamino_real.excess_sharpe}, MaxDD ${heroMulti.full_365d_vs_kamino_real.max_drawdown_pct}%).`
+        ? `STAGE-1 PASS v2 (>= $2,000 sizing gate, $0 live spend): Parameter-free Econ-EMA-336h + kam72h + Sweep@10% + explicit HL $1/Relay (2.37/3.10 bps) & PAC $1 fees beats real Kamino (${dataset.stats.kamino_usdc_mean_apy_pct}%) AND forward 4.09% across BOTH H1 (Bear) and H2 (Recovery) on Solana-native Pacifica (+${heroPac.full_365d_vs_kamino_real.annualized_return_pct}% @ $10k, +${accountSizeMatrix.usd_50000.pacifica_ema336_apr_pct}% @ $50k depth-adjusted), cross-chain HL (+${heroHl.full_365d_vs_kamino_real.annualized_return_pct}% @ $10k), and Multi-Venue Router (+${heroMulti.full_365d_vs_kamino_real.annualized_return_pct}%, next-bar audit +${heroMulti.next_bar_fill_apr_pct}%, Excess Sharpe +${heroMulti.full_365d_vs_kamino_real.excess_sharpe}, MaxDD ${heroMulti.full_365d_vs_kamino_real.max_drawdown_pct}%).`
         : 'STAGE-1 FAIL: One or more walk-forward, liquidation, or leverage gates failed.',
     },
     baselines: {
@@ -1392,6 +1485,8 @@ export function runFullStage1Benchmark(dataset, { outPath = DEFAULT_BENCHMARK_OU
       pacifica_2026_02_02_vacuum_test: {
         event_utc: new Date(vacTs).toISOString(),
         event_spread_bps: dataset.stats.pacifica_worst_impact_spread?.spread_bps ?? 1034.41,
+        same_tier_comparison: true,
+        protected_execution_tier: vacuumProtected.config.execution_tier,
         protected_post_only_vacuum_slippage_usd: vacuumProtected.execution_accounting.total_vacuum_slippage_usd,
         protected_post_only_max_dd_pct: vacuumProtected.full_365d_vs_kamino_real.max_drawdown_pct,
         unprotected_taker_execution_tier: vacuumUnprotected.config.execution_tier,

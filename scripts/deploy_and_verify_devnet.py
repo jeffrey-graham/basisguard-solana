@@ -1,24 +1,43 @@
 #!/usr/bin/env python3
 """
-Pure-Python Solana Devnet SBFv3 Deployer & Live SVM Security Verifier
-=====================================================================
-Deploys `BasisGuardGuardian` (`basisguard_guardian.so`) to Solana Devnet via
-`BPFLoaderUpgradeab1e11111111111111111111111` (Upgradeable Loader v3) and
-executes live on-chain transactions & SVM security proofs ($0.00 mainnet spend):
+Pure-Python Solana Devnet SBFv3 Deployer & Live 20-Proof SVM Security Verifier (BasisGuard v2)
+==============================================================================================
+Deploys `BasisGuard v2` (`basisguard_guardian.so`, SBFv3 thin-LTO) to Solana Devnet via
+`BPFLoaderUpgradeab1e11111111111111111111111` (Upgradeable Loader v3) without touching the
+existing v1 program (`CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq`), and executes live
+on-chain transactions & 20 SVM security proofs ($0.00 mainnet spend):
 
-  1. Canonical PDA `Initialize` (`0x00`, `["basisguard-guardian-v1", admin]`)
-  2. `PublishRegimeCheckpoint` (`0x05`) with live mainnet-derived oracle metrics
-  3. `ValidateExecutionIntent` (`0x06`) PASS for a valid $10,000 Pacifica intent
-  4. Live Devnet SVM Durable-Nonce Rejection proof using a REAL initialized
-     Solana Devnet Nonce Account (`ix[0] = SystemInstruction::AdvanceNonceAccount`,
-     `ix[1] = ValidateExecutionIntent`, `recent_blockhash = durable_nonce`)
-     -> confirms `ix[0]` succeeds and `ix[1]` rejects with `Custom(6003)`
-     (`ERR_DURABLE_NONCE_FORBIDDEN`).
-  5. Live Devnet SVM `simulateTransaction` proofs rejecting:
-     - 1,034 bps Pacifica ask-book vacuum spread -> `Custom(6014)`
-     - Legacy Drift venue bitmask (`1 << 2`) -> `Custom(6012)`
-     - Jupiter Perps short-borrow trap bitmask (`1 << 4`) -> `Custom(6012)`
-     - Sub-$2,000 account sizing floor (`$500`) -> `Custom(6018)`
+  Guardian (`BGG2`, 320B, seed `["basisguard-guardian-v2", initial_admin]`):
+    1. Real Durable-Nonce Attack (`ix[0]=AdvanceNonceAccount + ix[1]=0x06 OPEN`) -> Custom(6003)
+    2. 2026-02-02 Pacifica 1,034 bps Vacuum Spread (`0x05 + 0x06 OPEN`) -> Custom(6014)
+    3. Legacy Drift Toxic Venue Bitmask (`1 << 2`) -> Custom(6012)
+    4. Jupiter Perps Short-Borrow Trap Bitmask (`1 << 4`) -> Custom(6012)
+    5. Sub-$2,000 Sizing Floor (`$500`) -> Custom(6018)
+    6. Spoofed `Sysvar1nstructions` Account -> Custom(6002)
+    7. Distant Replay Deadline (`now + 600s > 300s`) -> Custom(6005)
+    8. 48h Timelock Enforcement (`0x01 76B + 0x02 Premature Execute`) -> Custom(6011)
+    9. Freeze-Only Pause Blocks `0x06 OPEN` (`0x04 + 0x06 OPEN`) -> Custom(6007)
+   10. Timelocked Governance `0x01 Propose -> 0x03 Cancel` -> PASS
+   11. Dust-Griefing Pre-Funded PDA Init (1 lamport -> `0x00`) -> PASS
+   12. Checkpoint Stale (`Custom 6022` when > max_cp_age) / Missing (`Custom 6021` on uncheckpointed PDA)
+   13. Low Regime Probability (`0x05 prob=3500 < 5000 + 0x06 OPEN`) -> Custom(6023)
+   14. Emergency Pause -> `0x06 REDUCE_ONLY (mode=1)` Unwind -> PASS
+   15. 0s Timelock `0x07 RevokeOperator` -> Subsequent Operator `0x06` -> Custom(6006)
+   16. 2-Step Admin Transfer (`0x08 + 0x09` Premature Accept -> Custom(6011); `0x08 + 0x0A` Cancel -> PASS)
+
+  Custodial SPL Vault (`BGV2` 224B + `BGR2` 80B, `VIRTUAL_SHARES = 1_000`):
+   17. `0x12 VaultAllocate` Vacuum Spread Rejection (`spread=1034`) -> Custom(6014)
+   18. Full SPL Vault Lifecycle: `0x10 InitVault(vesting=3s) -> 0x11 Deposit(fresh + top-up) ->
+       0x12 Allocate(PASS) -> 0x04 Pause + 0x15 VaultRealizeLoss(paused PASS) ->
+       0x13 VaultReturn(+yield) -> 0x14 Withdraw(vesting-blocked 6026 & post-vesting PASS)`
+
+  Funding-Regime Binary Prediction Market (`BGM2` 224B + `BGP2` 96B):
+   19. `0x22 ResolveMarket` Non-Admin Operator Rejection (`Custom 6006`) + Mismatched Carry Rejection (`InvalidArgument`)
+   20. Full SPL Market Lifecycle: `0x20 CreateMarket -> 0x21 PlaceBet(fresh + top-up) ->
+       0x22 ResolveMarket(admin PASS) -> 0x23 ClaimPayout(PASS) -> 0x23 Double-Claim(Custom 6031)`
+
+Use `--dry-run-abi-check` to verify all 5 PDAs, all 21 instruction wire encodings, all 5 binary
+decoders, and all 20 proof payload definitions 100% offline ($0 SOL, zero RPC mutations).
 
 All keypairs are stored strictly outside the repository (`~/.config/solana/`, 0600).
 """
@@ -42,6 +61,7 @@ REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
 DEFAULT_DEVNET_RPC = "https://api.devnet.solana.com"
 SYSTEM_PROGRAM_ID = "11111111111111111111111111111111"
+SPL_TOKEN_PROGRAM_ID = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"
 BPF_LOADER_UPGRADEABLE_ID = "BPFLoaderUpgradeab1e11111111111111111111111"
 COMPUTE_BUDGET_ID = "ComputeBudget111111111111111111111111111111"
 SYSVAR_RENT_ID = "SysvarRent111111111111111111111111111111111"
@@ -49,17 +69,47 @@ SYSVAR_CLOCK_ID = "SysvarC1ock11111111111111111111111111111111"
 SYSVAR_RECENT_BLOCKHASHES_ID = "SysvarRecentB1ockHashes11111111111111111111"
 SYSVAR_INSTRUCTIONS_ID = "Sysvar1nstructions1111111111111111111111111"
 
-GUARDIAN_SEED = b"basisguard-guardian-v1"
-GUARDIAN_MAGIC = b"BGG1"
-GUARDIAN_STATE_LEN = 256
+STATE_VERSION = 2
+
+# v1 & v2 PDA Seeds, Magics & Account Sizes (frozen Phase 1.5 Rust ABI)
+GUARDIAN_V1_SEED = b"basisguard-guardian-v1"
+GUARDIAN_V1_MAGIC = b"BGG1"
+GUARDIAN_V1_STATE_LEN = 256
+
+GUARDIAN_SEED = b"basisguard-guardian-v2"
+GUARDIAN_MAGIC = b"BGG2"
+GUARDIAN_STATE_LEN = 320
+
+VAULT_SEED = b"basisguard-vault-v2"
+VAULT_MAGIC = b"BGV2"
+VAULT_STATE_LEN = 224
+
+RECEIPT_SEED = b"basisguard-receipt-v2"
+RECEIPT_MAGIC = b"BGR2"
+RECEIPT_STATE_LEN = 80
+
+MARKET_SEED = b"basisguard-market-v2"
+MARKET_MAGIC = b"BGM2"
+MARKET_STATE_LEN = 224
+
+POSITION_SEED = b"basisguard-position-v2"
+POSITION_MAGIC = b"BGP2"
+POSITION_STATE_LEN = 96
+
 NONCE_ACCOUNT_LEN = 80
+SPL_MINT_LEN = 82
+SPL_TOKEN_ACCOUNT_LEN = 165
+
+VIRTUAL_SHARES = 1_000
+VIRTUAL_ASSETS = 1
+MAX_YIELD_VESTING_SECS = 604_800
 
 BUFFER_METADATA_SIZE = 37
 PROGRAM_ACCOUNT_SIZE = 36
 PROGRAMDATA_METADATA_SIZE = 45
 CHUNK_SIZE = 920
 
-# BasisGuardGuardian instruction tags (must match programs/basisguard-guardian/src/lib.rs)
+# All 21 BasisGuard v2 instruction tags (must match programs/basisguard-guardian/src/lib.rs)
 IX_INITIALIZE = 0x00
 IX_PROPOSE_POLICY_CHANGE = 0x01
 IX_EXECUTE_POLICY_CHANGE = 0x02
@@ -67,6 +117,34 @@ IX_CANCEL_POLICY_CHANGE = 0x03
 IX_EMERGENCY_PAUSE = 0x04
 IX_PUBLISH_REGIME_CHECKPOINT = 0x05
 IX_VALIDATE_EXECUTION_INTENT = 0x06
+IX_REVOKE_OPERATOR = 0x07
+IX_PROPOSE_ADMIN_TRANSFER = 0x08
+IX_ACCEPT_ADMIN_TRANSFER = 0x09
+IX_CANCEL_ADMIN_TRANSFER = 0x0A
+
+IX_INIT_VAULT = 0x10
+IX_VAULT_DEPOSIT = 0x11
+IX_VAULT_ALLOCATE = 0x12
+IX_VAULT_RETURN = 0x13
+IX_VAULT_WITHDRAW = 0x14
+IX_VAULT_REALIZE_LOSS = 0x15
+
+IX_CREATE_MARKET = 0x20
+IX_PLACE_BET = 0x21
+IX_RESOLVE_MARKET = 0x22
+IX_CLAIM_PAYOUT = 0x23
+
+# Intent modes, market sides & outcomes
+INTENT_MODE_OPEN = 0
+INTENT_MODE_REDUCE_ONLY = 1
+
+SIDE_YES = 1
+SIDE_NO = 2
+
+OUTCOME_UNRESOLVED = 0
+OUTCOME_YES = 1
+OUTCOME_NO = 2
+OUTCOME_INVALID = 3
 
 # Venue bitmasks
 VENUE_PACIFICA = 1 << 0
@@ -74,16 +152,43 @@ VENUE_HYPERLIQUID = 1 << 1
 VENUE_LEGACY_DRIFT = 1 << 2
 VENUE_VELOCITY = 1 << 3
 VENUE_JUPITER_PERPS = 1 << 4
+ALLOWED_UNIVERSE_MASK = VENUE_PACIFICA | VENUE_HYPERLIQUID
 
-# Expected custom error codes
+# All 34 Custom ProgramError codes (6000..=6033)
+ERR_INVALID_ADMIN = 6000
+ERR_INVALID_PDA = 6001
 ERR_INVALID_INSTRUCTIONS_SYSVAR = 6002
 ERR_DURABLE_NONCE_FORBIDDEN = 6003
+ERR_INVALID_CLOCK = 6004
 ERR_DEADLINE_OUT_OF_BOUNDS = 6005
+ERR_UNAUTHORIZED = 6006
 ERR_GUARDIAN_PAUSED = 6007
+ERR_POLICY_OUT_OF_BOUNDS = 6008
+ERR_PROPOSAL_ALREADY_PENDING = 6009
+ERR_NO_PENDING_PROPOSAL = 6010
 ERR_TIMELOCK_NOT_MATURED = 6011
 ERR_VENUE_HARD_BLOCKED = 6012
+ERR_VENUE_NOT_ALLOWED = 6013
 ERR_SPREAD_EXCEEDS_CAP = 6014
+ERR_BASIS_EXCEEDS_CAP = 6015
+ERR_NOTIONAL_DRIFT_EXCEEDS_CAP = 6016
+ERR_LEVERAGE_EXCEEDS_CAP = 6017
 ERR_ACCOUNT_BELOW_MIN_USD = 6018
+ERR_CLOCK_ROLLBACK = 6019
+ERR_INVALID_OPERATOR = 6020
+ERR_CHECKPOINT_MISSING = 6021
+ERR_CHECKPOINT_STALE = 6022
+ERR_REGIME_PROB_BELOW_MIN = 6023
+ERR_VENUE_NOT_IN_CHECKPOINT = 6024
+ERR_INVALID_TOKEN_ACCOUNT = 6025
+ERR_INSUFFICIENT_LIQUIDITY = 6026
+ERR_ALLOCATION_CAP_EXCEEDED = 6027
+ERR_MARKET_CLOSED = 6028
+ERR_MARKET_NOT_RESOLVABLE = 6029
+ERR_MARKET_ALREADY_RESOLVED = 6030
+ERR_ALREADY_CLAIMED = 6031
+ERR_ZERO_AMOUNT = 6032
+ERR_LOSS_EXCEEDS_ALLOCATED = 6033
 
 _B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 _B58_MAP = {ch: idx for idx, ch in enumerate(_B58_ALPHABET)}
@@ -143,11 +248,28 @@ def encode_set_compute_unit_price(micro_lamports: int) -> bytes:
     return struct.pack("<BQ", 3, micro_lamports)
 
 
+# Raw SPL Token wire encoders (zero external deps)
+def encode_spl_initialize_mint2(decimals: int, mint_authority_pub: bytes) -> bytes:
+    if len(mint_authority_pub) != 32:
+        raise ValueError("mint_authority_pub must be 32 bytes")
+    return struct.pack("<BB32sB", 20, decimals, mint_authority_pub, 0)
+
+
+def encode_spl_initialize_account3(owner_pub: bytes) -> bytes:
+    if len(owner_pub) != 32:
+        raise ValueError("owner_pub must be 32 bytes")
+    return struct.pack("<B32s", 18, owner_pub)
+
+
+def encode_spl_mint_to(amount: int) -> bytes:
+    return struct.pack("<BQ", 7, amount)
+
+
 def _rpc_post(rpc_url: str, payload: Dict[str, Any], timeout: int = 20) -> Dict[str, Any]:
     req = urllib.request.Request(
         rpc_url,
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json", "User-Agent": "BasisGuardDevnetDeployer/1.0"},
+        headers={"Content-Type": "application/json", "User-Agent": "BasisGuardDevnetDeployer/2.0"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -209,8 +331,31 @@ def find_program_address(seeds: Sequence[bytes], program_id_b58: str) -> Tuple[b
     raise RuntimeError("Unable to derive off-curve PDA")
 
 
-def derive_guardian_pda(program_id_b58: str, admin_pubkey_b58: str) -> Tuple[bytes, str, int]:
-    return find_program_address([GUARDIAN_SEED, b58decode(admin_pubkey_b58)], program_id_b58)
+def derive_guardian_pda(
+    program_id_b58: str,
+    admin_pubkey_b58: str,
+    seed: bytes = GUARDIAN_SEED,
+) -> Tuple[bytes, str, int]:
+    return find_program_address([seed, b58decode(admin_pubkey_b58)], program_id_b58)
+
+
+def derive_vault_pda(program_id_b58: str, guardian_pda_b58: str, mint_b58: str) -> Tuple[bytes, str, int]:
+    return find_program_address([VAULT_SEED, b58decode(guardian_pda_b58), b58decode(mint_b58)], program_id_b58)
+
+
+def derive_receipt_pda(program_id_b58: str, vault_pda_b58: str, depositor_b58: str) -> Tuple[bytes, str, int]:
+    return find_program_address([RECEIPT_SEED, b58decode(vault_pda_b58), b58decode(depositor_b58)], program_id_b58)
+
+
+def derive_market_pda(program_id_b58: str, guardian_pda_b58: str, market_id: int) -> Tuple[bytes, str, int]:
+    return find_program_address(
+        [MARKET_SEED, b58decode(guardian_pda_b58), struct.pack("<Q", market_id)],
+        program_id_b58,
+    )
+
+
+def derive_position_pda(program_id_b58: str, market_pda_b58: str, bettor_b58: str) -> Tuple[bytes, str, int]:
+    return find_program_address([POSITION_SEED, b58decode(market_pda_b58), b58decode(bettor_b58)], program_id_b58)
 
 
 def _assert_outside_repo(path: str) -> str:
@@ -252,6 +397,15 @@ def _generate_or_load_keypair_outside_repo(path: str, overwrite: bool = False) -
     return seed, pub, b58encode(pub)
 
 
+def _new_ephemeral_keypair() -> Tuple[bytes, bytes, str]:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    seed = secrets.token_bytes(32)
+    pub = Ed25519PrivateKey.from_private_bytes(seed).public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
+    return seed, pub, b58encode(pub)
+
+
 def _sign_ed25519(seed32: bytes, message: bytes) -> bytes:
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -268,6 +422,678 @@ def _encode_ix(prog_idx: int, acct_indices: Sequence[int], data: bytes) -> bytes
     )
 
 
+def build_legacy_tx(
+    fee_payer: Tuple[bytes, bytes],
+    instructions: Sequence[Tuple[bytes, Sequence[Tuple[bytes, bool, bool]], bytes]],
+    blockhash_bytes: bytes,
+    extra_signers: Sequence[Tuple[bytes, bytes]] = (),
+    *,
+    unsigned_dummy: bool = False,
+) -> bytes:
+    """Compiles a canonical Solana legacy transaction wire packet.
+
+    `instructions`: list of `(program_id_bytes, [(pubkey_bytes, is_signer, is_writable), ...], data_bytes)`.
+    `fee_payer` & `extra_signers`: `(seed32, pub32)` pairs.
+    """
+    payer_seed, payer_pub = fee_payer
+    signer_seeds: Dict[bytes, bytes] = {payer_pub: payer_seed}
+    for s_seed, s_pub in extra_signers:
+        signer_seeds[s_pub] = s_seed
+
+    acct_flags: Dict[bytes, Tuple[bool, bool]] = {payer_pub: (True, True)}
+    for prog_id, metas, _data in instructions:
+        for pk, is_sig, is_wr in metas:
+            prev_sig, prev_wr = acct_flags.get(pk, (False, False))
+            acct_flags[pk] = (prev_sig or is_sig, prev_wr or is_wr)
+        if prog_id not in acct_flags:
+            acct_flags[prog_id] = (False, False)
+
+    w_signers: List[bytes] = [payer_pub]
+    ro_signers: List[bytes] = []
+    w_nonsigners: List[bytes] = []
+    ro_nonsigners: List[bytes] = []
+
+    for pk, (is_sig, is_wr) in acct_flags.items():
+        if pk == payer_pub:
+            continue
+        if is_sig and is_wr:
+            w_signers.append(pk)
+        elif is_sig:
+            ro_signers.append(pk)
+        elif is_wr:
+            w_nonsigners.append(pk)
+        else:
+            ro_nonsigners.append(pk)
+
+    ordered_keys = w_signers + ro_signers + w_nonsigners + ro_nonsigners
+    key_index = {pk: idx for idx, pk in enumerate(ordered_keys)}
+
+    num_req_sigs = len(w_signers) + len(ro_signers)
+    num_ro_signed = len(ro_signers)
+    num_ro_unsigned = len(ro_nonsigners)
+
+    compiled_ixs = bytearray()
+    for prog_id, metas, data in instructions:
+        compiled_ixs.extend(_encode_ix(key_index[prog_id], [key_index[pk] for pk, _, _ in metas], data))
+
+    msg = (
+        bytes([num_req_sigs, num_ro_signed, num_ro_unsigned])
+        + encode_compact_u16(len(ordered_keys))
+        + b"".join(ordered_keys)
+        + blockhash_bytes
+        + encode_compact_u16(len(instructions))
+        + bytes(compiled_ixs)
+    )
+
+    sigs = bytearray()
+    for pk in w_signers + ro_signers:
+        if unsigned_dummy:
+            sigs.extend(b"\x00" * 64)
+        else:
+            if pk not in signer_seeds:
+                raise KeyError(f"Missing signing key for required signer {b58encode(pk)}")
+            sigs.extend(_sign_ed25519(signer_seeds[pk], msg))
+
+    return encode_compact_u16(num_req_sigs) + bytes(sigs) + msg
+
+
+# ---------------------------------------------------------------------------
+# All 5 Exact Binary Account Decoders (`BGG2`, `BGV2`, `BGR2`, `BGM2`, `BGP2`)
+# ---------------------------------------------------------------------------
+def decode_guardian_state(data: bytes, *, allow_v1: bool = False) -> Dict[str, Any]:
+    if len(data) < 8:
+        raise ValueError(f"Guardian account too small: {len(data)}")
+    magic = data[0:4]
+    version = data[4]
+
+    if magic == GUARDIAN_V1_MAGIC and allow_v1:
+        if len(data) < GUARDIAN_V1_STATE_LEN:
+            raise ValueError(f"BGG1 account too small: {len(data)} < {GUARDIAN_V1_STATE_LEN}")
+        return {
+            "magic": "BGG1",
+            "version": version,
+            "bump": data[5],
+            "paused": bool(data[6]),
+            "has_pending_proposal": bool(data[7]),
+            "admin": b58encode(data[8:40]),
+            "operator": b58encode(data[40:72]),
+            "max_spread_bps": struct.unpack_from("<H", data, 72)[0],
+            "max_abs_basis_bps": struct.unpack_from("<H", data, 74)[0],
+            "max_notional_drift_bps": struct.unpack_from("<H", data, 76)[0],
+            "max_perp_leverage_bps": struct.unpack_from("<H", data, 78)[0],
+            "min_account_usd": struct.unpack_from("<Q", data, 80)[0],
+            "allowed_venue_mask": struct.unpack_from("<H", data, 88)[0],
+            "timelock_secs": struct.unpack_from("<q", data, 92)[0],
+            "policy_nonce": struct.unpack_from("<I", data, 100)[0],
+            "checkpoint_ts": struct.unpack_from("<q", data, 176)[0],
+            "checkpoint_prob_7d_bps": struct.unpack_from("<H", data, 184)[0],
+            "checkpoint_spread_bps": struct.unpack_from("<H", data, 186)[0],
+            "checkpoint_basis_bps": struct.unpack_from("<h", data, 188)[0],
+            "checkpoint_venue_mask": struct.unpack_from("<H", data, 190)[0],
+            "checkpoint_count": struct.unpack_from("<I", data, 192)[0],
+            "last_intent_ts": struct.unpack_from("<q", data, 196)[0],
+            "validated_intents": struct.unpack_from("<Q", data, 204)[0],
+            "pause_count": struct.unpack_from("<I", data, 212)[0],
+        }
+
+    if len(data) < GUARDIAN_STATE_LEN:
+        raise ValueError(f"BGG2 Guardian account too small: {len(data)} < {GUARDIAN_STATE_LEN}")
+    if magic != GUARDIAN_MAGIC or version != STATE_VERSION:
+        raise ValueError(f"Invalid BGG2 Guardian header: magic={magic!r} version={version}")
+    op_bytes = data[40:72]
+    pending_admin_bytes = data[248:280]
+    return {
+        "magic": magic.decode("ascii"),
+        "version": version,
+        "bump": data[5],
+        "paused": bool(data[6]),
+        "has_pending_proposal": bool(data[7]),
+        "admin": b58encode(data[8:40]),
+        "operator": b58encode(op_bytes),
+        "operator_revoked": op_bytes == b"\x00" * 32,
+        "max_spread_bps": struct.unpack_from("<H", data, 72)[0],
+        "max_abs_basis_bps": struct.unpack_from("<H", data, 74)[0],
+        "max_notional_drift_bps": struct.unpack_from("<H", data, 76)[0],
+        "max_perp_leverage_bps": struct.unpack_from("<H", data, 78)[0],
+        "min_account_usd": struct.unpack_from("<Q", data, 80)[0],
+        "allowed_venue_mask": struct.unpack_from("<H", data, 88)[0],
+        "min_cp_prob_bps": struct.unpack_from("<H", data, 90)[0],
+        "max_cp_age_secs": struct.unpack_from("<I", data, 92)[0],
+        "timelock_secs": struct.unpack_from("<q", data, 96)[0],
+        "policy_nonce": struct.unpack_from("<I", data, 104)[0],
+        "checkpoint_ts": struct.unpack_from("<q", data, 192)[0],
+        "checkpoint_prob_7d_bps": struct.unpack_from("<H", data, 200)[0],
+        "checkpoint_spread_bps": struct.unpack_from("<H", data, 202)[0],
+        "checkpoint_basis_bps": struct.unpack_from("<h", data, 204)[0],
+        "checkpoint_venue_mask": struct.unpack_from("<H", data, 206)[0],
+        "checkpoint_count": struct.unpack_from("<I", data, 208)[0],
+        "last_intent_ts": struct.unpack_from("<q", data, 216)[0],
+        "validated_intents": struct.unpack_from("<Q", data, 224)[0],
+        "reduce_only_intents": struct.unpack_from("<Q", data, 232)[0],
+        "pause_count": struct.unpack_from("<I", data, 240)[0],
+        "op_revoke_count": struct.unpack_from("<I", data, 244)[0],
+        "pending_admin": None if pending_admin_bytes == b"\x00" * 32 else b58encode(pending_admin_bytes),
+        "pending_admin_eta": struct.unpack_from("<q", data, 280)[0],
+        "pda_seed_key": b58encode(data[288:320]),
+    }
+
+
+def decode_vault_state(data: bytes) -> Dict[str, Any]:
+    if len(data) < VAULT_STATE_LEN:
+        raise ValueError(f"BGV2 Vault account too small: {len(data)} < {VAULT_STATE_LEN}")
+    if data[0:4] != VAULT_MAGIC or data[4] != STATE_VERSION:
+        raise ValueError(f"Invalid BGV2 Vault header: {data[0:5]!r}")
+    return {
+        "magic": data[0:4].decode("ascii"),
+        "version": data[4],
+        "bump": data[5],
+        "decimals": data[6],
+        "guardian": b58encode(data[8:40]),
+        "mint": b58encode(data[40:72]),
+        "token_account": b58encode(data[72:104]),
+        "allowed_venue_dest": b58encode(data[104:136]),
+        "max_allocation_raw": struct.unpack_from("<Q", data, 136)[0],
+        "total_shares": struct.unpack_from("<Q", data, 144)[0],
+        "allocated_raw": struct.unpack_from("<Q", data, 152)[0],
+        "realized_yield_raw": struct.unpack_from("<Q", data, 160)[0],
+        "deposit_count": struct.unpack_from("<Q", data, 168)[0],
+        "allocate_count": struct.unpack_from("<Q", data, 176)[0],
+        "withdraw_count": struct.unpack_from("<Q", data, 184)[0],
+        "managed_liquid_raw": struct.unpack_from("<Q", data, 192)[0],
+        "locked_yield_raw": struct.unpack_from("<Q", data, 200)[0],
+        "yield_lock_ts": struct.unpack_from("<q", data, 208)[0],
+        "yield_vesting_secs": struct.unpack_from("<Q", data, 216)[0],
+    }
+
+
+def decode_vault_receipt(data: bytes) -> Dict[str, Any]:
+    if len(data) < RECEIPT_STATE_LEN:
+        raise ValueError(f"BGR2 Receipt account too small: {len(data)} < {RECEIPT_STATE_LEN}")
+    if data[0:4] != RECEIPT_MAGIC or data[4] != STATE_VERSION:
+        raise ValueError(f"Invalid BGR2 Receipt header: {data[0:5]!r}")
+    return {
+        "magic": data[0:4].decode("ascii"),
+        "version": data[4],
+        "bump": data[5],
+        "vault": b58encode(data[8:40]),
+        "depositor": b58encode(data[40:72]),
+        "shares": struct.unpack_from("<Q", data, 72)[0],
+    }
+
+
+def decode_market_state(data: bytes) -> Dict[str, Any]:
+    if len(data) < MARKET_STATE_LEN:
+        raise ValueError(f"BGM2 Market account too small: {len(data)} < {MARKET_STATE_LEN}")
+    if data[0:4] != MARKET_MAGIC or data[4] != STATE_VERSION:
+        raise ValueError(f"Invalid BGM2 Market header: {data[0:5]!r}")
+    outcome_names = {0: "UNRESOLVED", 1: "YES", 2: "NO", 3: "INVALID"}
+    outcome = data[7]
+    return {
+        "magic": data[0:4].decode("ascii"),
+        "version": data[4],
+        "bump": data[5],
+        "decimals": data[6],
+        "outcome": outcome,
+        "outcome_name": outcome_names.get(outcome, f"UNKNOWN({outcome})"),
+        "guardian": b58encode(data[8:40]),
+        "mint": b58encode(data[40:72]),
+        "escrow_token_account": b58encode(data[72:104]),
+        "market_id": struct.unpack_from("<Q", data, 104)[0],
+        "close_ts": struct.unpack_from("<q", data, 112)[0],
+        "resolve_ts": struct.unpack_from("<q", data, 120)[0],
+        "yes_pool": struct.unpack_from("<Q", data, 128)[0],
+        "no_pool": struct.unpack_from("<Q", data, 136)[0],
+        "claimed_raw": struct.unpack_from("<Q", data, 144)[0],
+        "target_carry_bps": struct.unpack_from("<q", data, 152)[0],
+        "realized_carry_bps": struct.unpack_from("<q", data, 160)[0],
+        "resolved_at_ts": struct.unpack_from("<q", data, 168)[0],
+        "bet_count": struct.unpack_from("<Q", data, 176)[0],
+        "claim_count": struct.unpack_from("<Q", data, 184)[0],
+        "question_hash_hex": data[192:224].hex(),
+    }
+
+
+def decode_market_position(data: bytes) -> Dict[str, Any]:
+    if len(data) < POSITION_STATE_LEN:
+        raise ValueError(f"BGP2 Position account too small: {len(data)} < {POSITION_STATE_LEN}")
+    if data[0:4] != POSITION_MAGIC or data[4] != STATE_VERSION:
+        raise ValueError(f"Invalid BGP2 Position header: {data[0:5]!r}")
+    return {
+        "magic": data[0:4].decode("ascii"),
+        "version": data[4],
+        "bump": data[5],
+        "claimed": bool(data[6]),
+        "market": b58encode(data[8:40]),
+        "bettor": b58encode(data[40:72]),
+        "yes_stake": struct.unpack_from("<Q", data, 72)[0],
+        "no_stake": struct.unpack_from("<Q", data, 80)[0],
+        "claimed_amount": struct.unpack_from("<Q", data, 88)[0],
+    }
+
+
+# ---------------------------------------------------------------------------
+# All 21 Exact v2 Wire Encoders (`0x00..=0x23`)
+# ---------------------------------------------------------------------------
+def encode_initialize(operator_pub: Optional[bytes] = None) -> bytes:
+    if operator_pub is None:
+        return bytes([IX_INITIALIZE])
+    if len(operator_pub) != 32:
+        raise ValueError("operator_pub must be 32 bytes")
+    return bytes([IX_INITIALIZE]) + operator_pub
+
+
+def encode_propose_policy_change(
+    valid_until_ts: int,
+    new_operator_pub: bytes,
+    *,
+    max_spread_bps: int = 12,
+    max_abs_basis_bps: int = 20,
+    max_notional_drift_bps: int = 10_800,
+    max_perp_leverage_bps: int = 30_000,
+    min_account_usd: int = 2_500,
+    allowed_venue_mask: int = VENUE_PACIFICA,
+    unpause_on_execute: int = 0,
+    new_timelock_secs: int = 86_400,
+    min_cp_prob_bps: int = 5_000,
+    max_cp_age_secs: int = 3_600,
+    reserved: int = 0,
+) -> bytes:
+    if len(new_operator_pub) != 32:
+        raise ValueError("new_operator_pub must be 32 bytes")
+    # 76 bytes exact: [0] tag, [1..9] valid_until, [9..41] op, [41..49] 4x u16,
+    # [49..57] min_usd, [57..59] venues, [59] unpause, [60..68] timelock,
+    # [68..70] min_cp_prob, [70..74] max_cp_age, [74..76] reserved==0
+    return struct.pack(
+        "<Bq32sHHHHQHBqHIH",
+        IX_PROPOSE_POLICY_CHANGE,
+        valid_until_ts,
+        new_operator_pub,
+        max_spread_bps,
+        max_abs_basis_bps,
+        max_notional_drift_bps,
+        max_perp_leverage_bps,
+        min_account_usd,
+        allowed_venue_mask,
+        unpause_on_execute,
+        new_timelock_secs,
+        min_cp_prob_bps,
+        max_cp_age_secs,
+        reserved,
+    )
+
+
+def encode_ts_only_ix(tag: int, valid_until_ts: int) -> bytes:
+    return struct.pack("<Bq", tag, valid_until_ts)
+
+
+def encode_publish_regime_checkpoint(
+    valid_until_ts: int,
+    prob_7d_bps: int,
+    spread_bps: int,
+    basis_bps: int,
+    venue_mask: int,
+) -> bytes:
+    return struct.pack(
+        "<BqHHhH",
+        IX_PUBLISH_REGIME_CHECKPOINT,
+        valid_until_ts,
+        prob_7d_bps,
+        spread_bps,
+        basis_bps,
+        venue_mask,
+    )
+
+
+def encode_validate_execution_intent(
+    valid_until_ts: int,
+    venue_bit: int,
+    spread_bps: int,
+    basis_bps: int,
+    drift_bps: int,
+    perp_lev_bps: int,
+    account_usd: int,
+    intent_mode: int = INTENT_MODE_OPEN,
+) -> bytes:
+    # 28 bytes exact: [27] intent_mode (0=OPEN, 1=REDUCE_ONLY)
+    return struct.pack(
+        "<BqHHhHHQB",
+        IX_VALIDATE_EXECUTION_INTENT,
+        valid_until_ts,
+        venue_bit,
+        spread_bps,
+        basis_bps,
+        drift_bps,
+        perp_lev_bps,
+        account_usd,
+        intent_mode,
+    )
+
+
+def encode_propose_admin_transfer(valid_until_ts: int, new_admin_pub: bytes) -> bytes:
+    if len(new_admin_pub) != 32:
+        raise ValueError("new_admin_pub must be 32 bytes")
+    return struct.pack("<Bq32s", IX_PROPOSE_ADMIN_TRANSFER, valid_until_ts, new_admin_pub)
+
+
+def encode_init_vault(valid_until_ts: int, max_allocation_raw: int, yield_vesting_secs: int = 0) -> bytes:
+    return struct.pack("<BqQQ", IX_INIT_VAULT, valid_until_ts, max_allocation_raw, yield_vesting_secs)
+
+
+def encode_vault_deposit(valid_until_ts: int, amount: int) -> bytes:
+    return struct.pack("<BqQ", IX_VAULT_DEPOSIT, valid_until_ts, amount)
+
+
+def encode_vault_allocate(
+    valid_until_ts: int,
+    amount: int,
+    venue_bit: int,
+    spread_bps: int,
+    basis_bps: int,
+    drift_bps: int,
+    perp_lev_bps: int,
+    account_usd: int,
+) -> bytes:
+    return struct.pack(
+        "<BqQHHhHHQ",
+        IX_VAULT_ALLOCATE,
+        valid_until_ts,
+        amount,
+        venue_bit,
+        spread_bps,
+        basis_bps,
+        drift_bps,
+        perp_lev_bps,
+        account_usd,
+    )
+
+
+def encode_vault_return(valid_until_ts: int, amount: int) -> bytes:
+    return struct.pack("<BqQ", IX_VAULT_RETURN, valid_until_ts, amount)
+
+
+def encode_vault_withdraw(valid_until_ts: int, shares_to_burn: int) -> bytes:
+    return struct.pack("<BqQ", IX_VAULT_WITHDRAW, valid_until_ts, shares_to_burn)
+
+
+def encode_vault_realize_loss(valid_until_ts: int, loss_raw: int) -> bytes:
+    return struct.pack("<BqQ", IX_VAULT_REALIZE_LOSS, valid_until_ts, loss_raw)
+
+
+def encode_create_market(
+    valid_until_ts: int,
+    market_id: int,
+    close_ts: int,
+    resolve_ts: int,
+    target_carry_bps: int,
+    question_hash: bytes,
+) -> bytes:
+    if len(question_hash) != 32:
+        raise ValueError("question_hash must be 32 bytes")
+    return struct.pack(
+        "<BqQqqq32s",
+        IX_CREATE_MARKET,
+        valid_until_ts,
+        market_id,
+        close_ts,
+        resolve_ts,
+        target_carry_bps,
+        question_hash,
+    )
+
+
+def encode_place_bet(valid_until_ts: int, side: int, amount: int) -> bytes:
+    return struct.pack("<BqBQ", IX_PLACE_BET, valid_until_ts, side, amount)
+
+
+def encode_resolve_market(valid_until_ts: int, outcome: int, realized_carry_bps: int) -> bytes:
+    return struct.pack("<BqBq", IX_RESOLVE_MARKET, valid_until_ts, outcome, realized_carry_bps)
+
+
+def encode_claim_payout(valid_until_ts: int) -> bytes:
+    return encode_ts_only_ix(IX_CLAIM_PAYOUT, valid_until_ts)
+
+
+# ---------------------------------------------------------------------------
+# Offline Zero-SOL ABI & 20-Proof Spec Self-Check (`--dry-run-abi-check`)
+# ---------------------------------------------------------------------------
+def run_dry_run_abi_check() -> Dict[str, Any]:
+    """Constructs all 21 v2 instructions, derives all 5 PDAs, round-trips all 5 decoders,
+    and compiles all 20 Devnet SVM proof specs 100% offline ($0 SOL, zero RPC calls)."""
+    test_program = b58encode(bytes([9] * 32))
+    test_admin = b58encode(bytes([1] * 32))
+    test_operator = b58encode(bytes([2] * 32))
+    test_new_admin = b58encode(bytes([3] * 32))
+    test_mint = b58encode(bytes([4] * 32))
+    test_bettor = b58encode(bytes([5] * 32))
+    test_qhash = hashlib.sha256(b"Will BasisGuard 7d Pacifica carry beat Kamino USDC?").digest()
+
+    g_bytes, g_addr, g_bump = derive_guardian_pda(test_program, test_admin)
+    v_bytes, v_addr, v_bump = derive_vault_pda(test_program, g_addr, test_mint)
+    r_bytes, r_addr, r_bump = derive_receipt_pda(test_program, v_addr, test_bettor)
+    m_bytes, m_addr, m_bump = derive_market_pda(test_program, g_addr, 1)
+    p_bytes, p_addr, p_bump = derive_position_pda(test_program, m_addr, test_bettor)
+
+    # Cross-check historical v1 live Devnet PDA too
+    _, v1_pda, v1_bump = derive_guardian_pda(
+        "CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq",
+        "3pcmw8VQooZne1LehScj8FoWjtRF9nJqNfD8h8c5VmmY",
+        seed=GUARDIAN_V1_SEED,
+    )
+    assert v1_pda == "7bmBBsN4uxfRkzZWQXJKgrMHwVuUxPtgPPpd4WGFrN3r" and v1_bump == 254
+
+    ts = 1_796_100_000
+    valid_until = ts + 180
+    op_pub = b58decode(test_operator)
+    new_admin_pub = b58decode(test_new_admin)
+
+    ix_vectors: Dict[str, Tuple[bytes, int]] = {
+        "0x00_initialize_default": (encode_initialize(None), 1),
+        "0x00_initialize_operator": (encode_initialize(op_pub), 33),
+        "0x01_propose_policy_change": (
+            encode_propose_policy_change(
+                valid_until,
+                op_pub,
+                max_spread_bps=12,
+                max_abs_basis_bps=20,
+                max_notional_drift_bps=10_800,
+                max_perp_leverage_bps=30_000,
+                min_account_usd=2_500,
+                allowed_venue_mask=VENUE_PACIFICA,
+                unpause_on_execute=0,
+                new_timelock_secs=86_400,
+                min_cp_prob_bps=5_500,
+                max_cp_age_secs=1_800,
+                reserved=0,
+            ),
+            76,
+        ),
+        "0x02_execute_policy_change": (encode_ts_only_ix(IX_EXECUTE_POLICY_CHANGE, valid_until), 9),
+        "0x03_cancel_policy_change": (encode_ts_only_ix(IX_CANCEL_POLICY_CHANGE, valid_until), 9),
+        "0x04_emergency_pause": (encode_ts_only_ix(IX_EMERGENCY_PAUSE, valid_until), 9),
+        "0x05_publish_regime_checkpoint": (
+            encode_publish_regime_checkpoint(valid_until, 7_500, 2, -5, ALLOWED_UNIVERSE_MASK),
+            17,
+        ),
+        "0x06_validate_intent_open": (
+            encode_validate_execution_intent(valid_until, VENUE_PACIFICA, 2, -5, 10_200, 23_300, 10_000, INTENT_MODE_OPEN),
+            28,
+        ),
+        "0x06_validate_intent_reduce_only": (
+            encode_validate_execution_intent(valid_until, VENUE_PACIFICA, 1034, -80, 11_500, 40_000, 500, INTENT_MODE_REDUCE_ONLY),
+            28,
+        ),
+        "0x07_revoke_operator": (encode_ts_only_ix(IX_REVOKE_OPERATOR, valid_until), 9),
+        "0x08_propose_admin_transfer": (encode_propose_admin_transfer(valid_until, new_admin_pub), 41),
+        "0x09_accept_admin_transfer": (encode_ts_only_ix(IX_ACCEPT_ADMIN_TRANSFER, valid_until), 9),
+        "0x0A_cancel_admin_transfer": (encode_ts_only_ix(IX_CANCEL_ADMIN_TRANSFER, valid_until), 9),
+        "0x10_init_vault": (encode_init_vault(valid_until, 50_000_000_000, 3), 25),
+        "0x11_vault_deposit": (encode_vault_deposit(valid_until, 10_000_000_000), 17),
+        "0x12_vault_allocate": (
+            encode_vault_allocate(valid_until, 5_000_000_000, VENUE_PACIFICA, 2, -5, 10_200, 23_300, 10_000),
+            35,
+        ),
+        "0x13_vault_return": (encode_vault_return(valid_until, 5_100_000_000), 17),
+        "0x14_vault_withdraw": (encode_vault_withdraw(valid_until, 10_000_000_000_000), 17),
+        "0x15_vault_realize_loss": (encode_vault_realize_loss(valid_until, 500_000_000), 17),
+        "0x20_create_market": (
+            encode_create_market(valid_until, 1, ts + 3600, ts + 7200, 409, test_qhash),
+            73,
+        ),
+        "0x21_place_bet": (encode_place_bet(valid_until, SIDE_YES, 1_000_000), 18),
+        "0x22_resolve_market": (encode_resolve_market(valid_until, OUTCOME_YES, 587), 18),
+        "0x23_claim_payout": (encode_claim_payout(valid_until), 9),
+    }
+
+    encoded_summary: Dict[str, Dict[str, Any]] = {}
+    for name, (wire, exp_len) in ix_vectors.items():
+        if len(wire) != exp_len:
+            raise AssertionError(f"{name}: expected {exp_len}B, got {len(wire)}B")
+        encoded_summary[name] = {"tag": f"0x{wire[0]:02x}", "len": len(wire), "hex": wire.hex()}
+
+    # Round-trip test all 5 binary state decoders
+    g_buf = bytearray(GUARDIAN_STATE_LEN)
+    g_buf[0:4] = GUARDIAN_MAGIC
+    g_buf[4] = STATE_VERSION
+    g_buf[5] = g_bump
+    g_buf[8:40] = b58decode(test_admin)
+    g_buf[40:72] = op_pub
+    struct.pack_into("<HHHHQHHIqI", g_buf, 72, 15, 25, 11_000, 35_000, 2_000, 3, 5_000, 3_600, 172_800, 1)
+    struct.pack_into("<qHHhHI", g_buf, 192, ts, 7_500, 2, -5, 3, 1)
+    struct.pack_into("<qQQII", g_buf, 216, ts, 4, 2, 1, 1)
+    g_buf[288:320] = b58decode(test_admin)
+    g_dec = decode_guardian_state(bytes(g_buf))
+    assert g_dec["magic"] == "BGG2" and g_dec["min_cp_prob_bps"] == 5_000 and g_dec["max_cp_age_secs"] == 3_600
+    assert g_dec["reduce_only_intents"] == 2 and g_dec["pda_seed_key"] == test_admin
+
+    v_buf = bytearray(VAULT_STATE_LEN)
+    v_buf[0:4] = VAULT_MAGIC
+    v_buf[4] = STATE_VERSION
+    v_buf[5] = v_bump
+    v_buf[6] = 6
+    v_buf[8:40] = g_bytes
+    v_buf[40:72] = b58decode(test_mint)
+    v_buf[72:104] = bytes([6] * 32)
+    v_buf[104:136] = bytes([7] * 32)
+    struct.pack_into("<QQQQQQQQQqQ", v_buf, 136, 50_000, 10_000_000, 5_000, 200, 2, 1, 0, 5_200, 200, ts, 3)
+    v_dec = decode_vault_state(bytes(v_buf))
+    assert v_dec["magic"] == "BGV2" and v_dec["managed_liquid_raw"] == 5_200 and v_dec["locked_yield_raw"] == 200
+    assert v_dec["yield_lock_ts"] == ts and v_dec["yield_vesting_secs"] == 3
+
+    r_buf = bytearray(RECEIPT_STATE_LEN)
+    r_buf[0:4] = RECEIPT_MAGIC
+    r_buf[4] = STATE_VERSION
+    r_buf[5] = r_bump
+    r_buf[8:40] = v_bytes
+    r_buf[40:72] = b58decode(test_bettor)
+    struct.pack_into("<Q", r_buf, 72, 10_000_000)
+    r_dec = decode_vault_receipt(bytes(r_buf))
+    assert r_dec["magic"] == "BGR2" and r_dec["shares"] == 10_000_000
+
+    m_buf = bytearray(MARKET_STATE_LEN)
+    m_buf[0:4] = MARKET_MAGIC
+    m_buf[4] = STATE_VERSION
+    m_buf[5] = m_bump
+    m_buf[6] = 6
+    m_buf[7] = OUTCOME_YES
+    m_buf[8:40] = g_bytes
+    m_buf[40:72] = b58decode(test_mint)
+    m_buf[72:104] = bytes([8] * 32)
+    struct.pack_into("<QqqQQQqqqQQ", m_buf, 104, 1, ts + 60, ts + 120, 700, 300, 0, 409, 587, ts + 125, 2, 0)
+    m_buf[192:224] = test_qhash
+    m_dec = decode_market_state(bytes(m_buf))
+    assert m_dec["magic"] == "BGM2" and m_dec["outcome_name"] == "YES" and m_dec["target_carry_bps"] == 409
+
+    p_buf = bytearray(POSITION_STATE_LEN)
+    p_buf[0:4] = POSITION_MAGIC
+    p_buf[4] = STATE_VERSION
+    p_buf[5] = p_bump
+    p_buf[6] = 1
+    p_buf[8:40] = m_bytes
+    p_buf[40:72] = b58decode(test_bettor)
+    struct.pack_into("<QQQ", p_buf, 72, 700, 0, 1_000)
+    p_dec = decode_market_position(bytes(p_buf))
+    assert p_dec["magic"] == "BGP2" and p_dec["claimed"] is True and p_dec["claimed_amount"] == 1_000
+
+    # Verify all 20 proof definitions & dummy tx compilation
+    proof_specs = [
+        ("durable_nonce_advance_nonce_rejection", ERR_DURABLE_NONCE_FORBIDDEN, ix_vectors["0x06_validate_intent_open"][0]),
+        ("pacifica_1034bps_vacuum_spread_rejection", ERR_SPREAD_EXCEEDS_CAP, encode_validate_execution_intent(valid_until, VENUE_PACIFICA, 1034, 0, 10_000, 23_300, 10_000, INTENT_MODE_OPEN)),
+        ("legacy_drift_venue_hard_block", ERR_VENUE_HARD_BLOCKED, encode_validate_execution_intent(valid_until, VENUE_LEGACY_DRIFT, 2, 0, 10_000, 23_300, 10_000, INTENT_MODE_OPEN)),
+        ("jupiter_perps_short_trap_hard_block", ERR_VENUE_HARD_BLOCKED, encode_validate_execution_intent(valid_until, VENUE_JUPITER_PERPS, 2, 0, 10_000, 23_300, 10_000, INTENT_MODE_OPEN)),
+        ("sub_2000_sizing_floor_rejection", ERR_ACCOUNT_BELOW_MIN_USD, encode_validate_execution_intent(valid_until, VENUE_PACIFICA, 2, 0, 10_000, 23_300, 500, INTENT_MODE_OPEN)),
+        ("spoofed_instructions_sysvar_rejection", ERR_INVALID_INSTRUCTIONS_SYSVAR, ix_vectors["0x06_validate_intent_open"][0]),
+        ("distant_deadline_replay_window_rejection", ERR_DEADLINE_OUT_OF_BOUNDS, encode_validate_execution_intent(ts + 600, VENUE_PACIFICA, 2, -5, 10_200, 23_300, 10_000, INTENT_MODE_OPEN)),
+        ("timelocked_propose_premature_execute_rejection", ERR_TIMELOCK_NOT_MATURED, ix_vectors["0x01_propose_policy_change"][0]),
+        ("emergency_pause_blocks_execution_intent", ERR_GUARDIAN_PAUSED, ix_vectors["0x04_emergency_pause"][0]),
+        ("timelocked_propose_and_cancel_pass", None, ix_vectors["0x03_cancel_policy_change"][0]),
+        ("dust_griefing_prefunded_pda_init_pass", None, ix_vectors["0x00_initialize_default"][0]),
+        ("checkpoint_stale_or_missing_rejection", ERR_CHECKPOINT_STALE, ix_vectors["0x06_validate_intent_open"][0]),
+        ("checkpoint_low_regime_prob_rejection", ERR_REGIME_PROB_BELOW_MIN, encode_publish_regime_checkpoint(valid_until, 3_500, 2, -5, ALLOWED_UNIVERSE_MASK)),
+        ("emergency_pause_reduce_only_unwind_pass", None, ix_vectors["0x06_validate_intent_reduce_only"][0]),
+        ("revoke_operator_blocks_subsequent_intent", ERR_UNAUTHORIZED, ix_vectors["0x07_revoke_operator"][0]),
+        ("admin_transfer_propose_premature_accept_and_cancel", ERR_TIMELOCK_NOT_MATURED, ix_vectors["0x08_propose_admin_transfer"][0]),
+        ("vault_allocate_vacuum_spread_rejection", ERR_SPREAD_EXCEEDS_CAP, encode_vault_allocate(valid_until, 1_000_000, VENUE_PACIFICA, 1034, 0, 10_000, 23_300, 10_000)),
+        ("vault_lifecycle_loss_return_vesting_and_withdraw", ERR_INSUFFICIENT_LIQUIDITY, ix_vectors["0x15_vault_realize_loss"][0]),
+        ("market_resolve_auth_and_carry_consistency_rejection", ERR_UNAUTHORIZED, ix_vectors["0x22_resolve_market"][0]),
+        ("market_lifecycle_bet_resolve_claim_and_double_claim", ERR_ALREADY_CLAIMED, ix_vectors["0x23_claim_payout"][0]),
+    ]
+    assert len(proof_specs) == 20
+
+    # Smoke-test legacy transaction compiler offline (unsigned dummy sig)
+    dummy_tx = build_legacy_tx(
+        (b"\x00" * 32, b58decode(test_admin)),
+        [
+            (
+                b58decode(test_program),
+                [
+                    (b58decode(test_admin), True, False),
+                    (g_bytes, False, True),
+                    (b58decode(SYSVAR_INSTRUCTIONS_ID), False, False),
+                ],
+                ix_vectors["0x06_validate_intent_open"][0],
+            )
+        ],
+        b"\x11" * 32,
+        unsigned_dummy=True,
+    )
+    assert len(dummy_tx) > 100
+
+    return {
+        "schema": "basisguard-solana/dry-run-abi-check/v2",
+        "mainnet_spend_usd": 0,
+        "devnet_sol_spent": 0,
+        "state_version": STATE_VERSION,
+        "pda_count": 5,
+        "instruction_count": 21,
+        "proof_count": len(proof_specs),
+        "test_fixtures": {
+            "program_id": test_program,
+            "admin": test_admin,
+            "operator": test_operator,
+            "new_admin": test_new_admin,
+            "mint": test_mint,
+            "bettor": test_bettor,
+            "ts": ts,
+            "valid_until_ts": valid_until,
+            "question_hash_hex": test_qhash.hex(),
+        },
+        "pdas": {
+            "guardian_v2": {"address": g_addr, "bump": g_bump, "len": GUARDIAN_STATE_LEN, "magic": "BGG2"},
+            "vault_v2": {"address": v_addr, "bump": v_bump, "len": VAULT_STATE_LEN, "magic": "BGV2"},
+            "receipt_v2": {"address": r_addr, "bump": r_bump, "len": RECEIPT_STATE_LEN, "magic": "BGR2"},
+            "market_v2": {"address": m_addr, "bump": m_bump, "len": MARKET_STATE_LEN, "magic": "BGM2"},
+            "position_v2": {"address": p_addr, "bump": p_bump, "len": POSITION_STATE_LEN, "magic": "BGP2"},
+            "guardian_v1_live_compat": {"address": v1_pda, "bump": v1_bump, "len": GUARDIAN_V1_STATE_LEN, "magic": "BGG1"},
+        },
+        "instructions": encoded_summary,
+        "proof_keys": [k for k, _, _ in proof_specs],
+        "all_abi_checks_passed": True,
+    }
+
+
+# ---------------------------------------------------------------------------
+# Live Devnet RPC Helpers
+# ---------------------------------------------------------------------------
 def _get_latest_blockhash(rpc_url: str) -> Tuple[str, int]:
     resp = _rpc(
         rpc_url,
@@ -277,6 +1103,19 @@ def _get_latest_blockhash(rpc_url: str) -> Tuple[str, int]:
 
 
 def _get_chain_timestamp(rpc_url: str) -> int:
+    try:
+        info = _rpc(
+            rpc_url,
+            {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [SYSVAR_CLOCK_ID, {"encoding": "base64", "commitment": "confirmed"}]},
+        )["result"]["value"]
+        if info:
+            raw = base64.b64decode(info["data"][0])
+            if len(raw) >= 40:
+                ts = struct.unpack_from("<q", raw, 32)[0]
+                if ts > 0:
+                    return int(ts)
+    except Exception:
+        pass
     try:
         slot = int(_rpc(rpc_url, {"jsonrpc": "2.0", "id": 1, "method": "getSlot", "params": [{"commitment": "confirmed"}]})["result"])
         bt = _rpc(rpc_url, {"jsonrpc": "2.0", "id": 1, "method": "getBlockTime", "params": [slot]})["result"]
@@ -396,115 +1235,6 @@ def _fetch_tx_meta(rpc_url: str, sig: str) -> Dict[str, Any]:
     return {}
 
 
-def decode_guardian_state(data: bytes) -> Dict[str, Any]:
-    if len(data) < GUARDIAN_STATE_LEN:
-        raise ValueError(f"Guardian account too small: {len(data)} < {GUARDIAN_STATE_LEN}")
-    if data[0:4] != GUARDIAN_MAGIC:
-        raise ValueError(f"Invalid Guardian magic: {data[0:4]!r}")
-    return {
-        "magic": data[0:4].decode("ascii"),
-        "version": data[4],
-        "bump": data[5],
-        "paused": bool(data[6]),
-        "has_pending_proposal": bool(data[7]),
-        "admin": b58encode(data[8:40]),
-        "operator": b58encode(data[40:72]),
-        "max_spread_bps": struct.unpack_from("<H", data, 72)[0],
-        "max_abs_basis_bps": struct.unpack_from("<H", data, 74)[0],
-        "max_notional_drift_bps": struct.unpack_from("<H", data, 76)[0],
-        "max_perp_leverage_bps": struct.unpack_from("<H", data, 78)[0],
-        "min_account_usd": struct.unpack_from("<Q", data, 80)[0],
-        "allowed_venue_mask": struct.unpack_from("<H", data, 88)[0],
-        "timelock_secs": struct.unpack_from("<q", data, 92)[0],
-        "policy_nonce": struct.unpack_from("<I", data, 100)[0],
-        "checkpoint_ts": struct.unpack_from("<q", data, 176)[0],
-        "checkpoint_prob_7d_bps": struct.unpack_from("<H", data, 184)[0],
-        "checkpoint_spread_bps": struct.unpack_from("<H", data, 186)[0],
-        "checkpoint_basis_bps": struct.unpack_from("<h", data, 188)[0],
-        "checkpoint_venue_mask": struct.unpack_from("<H", data, 190)[0],
-        "checkpoint_count": struct.unpack_from("<I", data, 192)[0],
-        "last_intent_ts": struct.unpack_from("<q", data, 196)[0],
-        "validated_intents": struct.unpack_from("<Q", data, 204)[0],
-        "pause_count": struct.unpack_from("<I", data, 212)[0],
-    }
-
-
-def encode_publish_regime_checkpoint(
-    valid_until_ts: int,
-    prob_7d_bps: int,
-    spread_bps: int,
-    basis_bps: int,
-    venue_mask: int,
-) -> bytes:
-    return struct.pack(
-        "<BqHHhH",
-        IX_PUBLISH_REGIME_CHECKPOINT,
-        valid_until_ts,
-        prob_7d_bps,
-        spread_bps,
-        basis_bps,
-        venue_mask,
-    )
-
-
-def encode_validate_execution_intent(
-    valid_until_ts: int,
-    venue_bit: int,
-    spread_bps: int,
-    basis_bps: int,
-    drift_bps: int,
-    perp_lev_bps: int,
-    account_usd: int,
-) -> bytes:
-    return struct.pack(
-        "<BqHHhHHQ",
-        IX_VALIDATE_EXECUTION_INTENT,
-        valid_until_ts,
-        venue_bit,
-        spread_bps,
-        basis_bps,
-        drift_bps,
-        perp_lev_bps,
-        account_usd,
-    )
-
-
-def encode_propose_policy_change(
-    valid_until_ts: int,
-    new_operator_pub: bytes,
-    *,
-    max_spread_bps: int = 12,
-    max_abs_basis_bps: int = 20,
-    max_notional_drift_bps: int = 10_800,
-    max_perp_leverage_bps: int = 30_000,
-    min_account_usd: int = 2_500,
-    allowed_venue_mask: int = VENUE_PACIFICA,
-    unpause_on_execute: int = 0,
-    new_timelock_secs: int = 86_400,
-) -> bytes:
-    if len(new_operator_pub) != 32:
-        raise ValueError("new_operator_pub must be 32 bytes")
-    return struct.pack(
-        "<Bq32sHHHHQHBqH",
-        IX_PROPOSE_POLICY_CHANGE,
-        valid_until_ts,
-        new_operator_pub,
-        max_spread_bps,
-        max_abs_basis_bps,
-        max_notional_drift_bps,
-        max_perp_leverage_bps,
-        min_account_usd,
-        allowed_venue_mask,
-        unpause_on_execute,
-        new_timelock_secs,
-        0,
-    )
-
-
-def encode_ts_only_ix(tag: int, valid_until_ts: int) -> bytes:
-    return struct.pack("<Bq", tag, valid_until_ts)
-
-
 def verify_onchain_elf(
     rpc_url: str,
     program_id: str,
@@ -583,8 +1313,8 @@ def deploy_sbf_binary(
     *,
     rpc_url: str = DEFAULT_DEVNET_RPC,
     deployer_keypair_path: str = "~/.config/solana/devnet-deployer.json",
-    program_keypair_path: str = "~/.config/solana/basisguard-guardian-program.json",
-    buffer_keypair_path: str = "~/.config/solana/basisguard-guardian-buffer.json",
+    program_keypair_path: str = "~/.config/solana/basisguard-guardian-v2-program.json",
+    buffer_keypair_path: str = "~/.config/solana/basisguard-guardian-v2-buffer.json",
 ) -> Dict[str, Any]:
     with open(so_path, "rb") as f:
         elf_bytes = f.read()
@@ -602,7 +1332,7 @@ def deploy_sbf_binary(
     )["result"]["value"]
     if existing and existing.get("executable"):
         elf_check = verify_onchain_elf(rpc_url, prog_addr, so_path=so_path)
-        print(f"[i] BasisGuardGuardian {prog_addr} is already executable on Devnet (ELF SHA-256 verified)!")
+        print(f"[i] BasisGuard v2 {prog_addr} is already executable on Devnet (ELF SHA-256 verified)!")
         return {
             "program_id": prog_addr,
             "programdata_pda": pda_addr,
@@ -628,16 +1358,10 @@ def deploy_sbf_binary(
     clock_bytes = b58decode(SYSVAR_CLOCK_ID)
     prio_ix = encode_set_compute_unit_price(10_000)
 
-    # Check for existing resumable buffer
     buf_seed, buf_pub, buf_addr = _generate_or_load_keypair_outside_repo(buffer_keypair_path, overwrite=False)
     buf_info = _rpc(
         rpc_url,
-        {
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "getAccountInfo",
-            "params": [buf_addr, {"encoding": "base64", "commitment": "confirmed"}],
-        },
+        {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [buf_addr, {"encoding": "base64", "commitment": "confirmed"}]},
     )["result"]["value"]
 
     buf_sig = "resumed-existing-buffer"
@@ -651,7 +1375,7 @@ def deploy_sbf_binary(
             buf_info = None
 
     if not buf_info:
-        needed = buf_rent + progdata_rent + prog_rent + 25_000_000
+        needed = buf_rent + progdata_rent + prog_rent + 30_000_000
         bal = maybe_request_devnet_airdrop(rpc_url, dep_addr, needed)
         if bal < buf_rent + prog_rent + 15_000_000:
             raise RuntimeError(
@@ -663,25 +1387,15 @@ def deploy_sbf_binary(
         bh = b58decode(bh_str)
         create_buf_ix = struct.pack("<IQQ32s", 0, buf_rent, buf_space, loader_bytes)
         init_buf_ix = struct.pack("<I", 0)
-        msg_buf = (
-            bytes([2, 0, 3])
-            + encode_compact_u16(5)
-            + dep_pub
-            + buf_pub
-            + sys_bytes
-            + loader_bytes
-            + cb_bytes
-            + bh
-            + encode_compact_u16(3)
-            + _encode_ix(4, [], prio_ix)
-            + _encode_ix(2, [0, 1], create_buf_ix)
-            + _encode_ix(3, [1, 0], init_buf_ix)
-        )
-        tx_buf = (
-            encode_compact_u16(2)
-            + _sign_ed25519(dep_seed, msg_buf)
-            + _sign_ed25519(buf_seed, msg_buf)
-            + msg_buf
+        tx_buf = build_legacy_tx(
+            (dep_seed, dep_pub),
+            [
+                (cb_bytes, [], prio_ix),
+                (sys_bytes, [(dep_pub, True, True), (buf_pub, True, True)], create_buf_ix),
+                (loader_bytes, [(buf_pub, False, True), (dep_pub, True, False)], init_buf_ix),
+            ],
+            bh,
+            extra_signers=[(buf_seed, buf_pub)],
         )
         buf_sig = _send_and_confirm(rpc_url, tx_buf, "CreateAndInitBuffer")
         print(f"[+] Initialized Buffer {buf_addr} ({buf_space} bytes): {buf_sig}")
@@ -694,11 +1408,7 @@ def deploy_sbf_binary(
             continue
         missing_chunks.append((idx, offset, chunk))
 
-    print(
-        f"[i] Buffer {buf_addr}: {total_chunks - len(missing_chunks)}/{total_chunks} chunks present; "
-        f"writing {len(missing_chunks)} chunks..."
-    )
-
+    print(f"[i] Buffer {buf_addr}: {total_chunks - len(missing_chunks)}/{total_chunks} chunks present; writing {len(missing_chunks)} chunks...")
     batch_size = 4
     for b_start in range(0, len(missing_chunks), batch_size):
         batch = missing_chunks[b_start : b_start + batch_size]
@@ -707,19 +1417,14 @@ def deploy_sbf_binary(
         sent_batch: List[Tuple[str, str]] = []
         for idx, offset, chunk in batch:
             write_ix = struct.pack("<IIQ", 1, offset, len(chunk)) + chunk
-            msg_write = (
-                bytes([1, 0, 2])
-                + encode_compact_u16(4)
-                + dep_pub
-                + buf_pub
-                + loader_bytes
-                + cb_bytes
-                + bh
-                + encode_compact_u16(2)
-                + _encode_ix(3, [], prio_ix)
-                + _encode_ix(2, [1, 0], write_ix)
+            tx_write = build_legacy_tx(
+                (dep_seed, dep_pub),
+                [
+                    (cb_bytes, [], prio_ix),
+                    (loader_bytes, [(buf_pub, False, True), (dep_pub, True, False)], write_ix),
+                ],
+                bh,
             )
-            tx_write = encode_compact_u16(1) + _sign_ed25519(dep_seed, msg_write) + msg_write
             lbl = f"Write[{idx}/{total_chunks}]@{offset}"
             wsig = _send_tx(rpc_url, tx_write, lbl)
             sent_batch.append((wsig, lbl))
@@ -727,7 +1432,6 @@ def deploy_sbf_binary(
         last_sig, last_lbl = sent_batch[-1]
         print(f"    Confirmed batch through {last_lbl}: {last_sig}")
 
-    # DeployWithMaxDataLen funds ProgramData from payer BEFORE refunding Buffer lamports back to payer
     needed_deploy = progdata_rent + prog_rent + 10_000_000
     maybe_request_devnet_airdrop(rpc_url, dep_addr, needed_deploy)
 
@@ -736,34 +1440,33 @@ def deploy_sbf_binary(
     cu_limit_ix = encode_set_compute_unit_limit(400_000)
     create_prog_ix = struct.pack("<IQQ32s", 0, prog_rent, prog_space, loader_bytes)
     deploy_ix = struct.pack("<IQ", 2, len(elf_bytes))
-    msg_dep = (
-        bytes([2, 0, 5])
-        + encode_compact_u16(9)
-        + dep_pub
-        + prog_pub
-        + pda_bytes
-        + buf_pub
-        + rent_bytes
-        + clock_bytes
-        + sys_bytes
-        + loader_bytes
-        + cb_bytes
-        + bh
-        + encode_compact_u16(4)
-        + _encode_ix(8, [], cu_limit_ix)
-        + _encode_ix(8, [], prio_ix)
-        + _encode_ix(6, [0, 1], create_prog_ix)
-        + _encode_ix(7, [0, 2, 1, 3, 4, 5, 6, 0], deploy_ix)
-    )
-    tx_dep = (
-        encode_compact_u16(2)
-        + _sign_ed25519(dep_seed, msg_dep)
-        + _sign_ed25519(prog_seed, msg_dep)
-        + msg_dep
+    tx_dep = build_legacy_tx(
+        (dep_seed, dep_pub),
+        [
+            (cb_bytes, [], cu_limit_ix),
+            (cb_bytes, [], prio_ix),
+            (sys_bytes, [(dep_pub, True, True), (prog_pub, True, True)], create_prog_ix),
+            (
+                loader_bytes,
+                [
+                    (dep_pub, True, True),
+                    (pda_bytes, False, True),
+                    (prog_pub, False, True),
+                    (buf_pub, False, True),
+                    (rent_bytes, False, False),
+                    (clock_bytes, False, False),
+                    (sys_bytes, False, False),
+                    (dep_pub, True, False),
+                ],
+                deploy_ix,
+            ),
+        ],
+        bh,
+        extra_signers=[(prog_seed, prog_pub)],
     )
     dep_sig = _send_and_confirm(rpc_url, tx_dep, "DeployWithMaxDataLen")
     dep_meta = _fetch_tx_meta(rpc_url, dep_sig)
-    print(f"[+] Deployed BasisGuardGuardian SBFv3 program {prog_addr} (ProgramData {pda_addr}): {dep_sig}")
+    print(f"[+] Deployed BasisGuard v2 SBFv3 program {prog_addr} (ProgramData {pda_addr}): {dep_sig}")
 
     return {
         "program_id": prog_addr,
@@ -797,21 +1500,23 @@ def _load_live_oracle_checkpoint_params() -> Dict[str, Any]:
         if isinstance(latest_p, (int, float)):
             prob_7d_bps = max(0, min(10_000, int(round(latest_p * 10_000))))
 
-    shadow_path = os.path.join(REPO_ROOT, "data", "stage2_shadow_1h_20261127.json")
-    if os.path.exists(shadow_path):
-        sh = json.load(open(shadow_path, "r", encoding="utf-8"))
-        pac_sp = sh.get("pacifica", {}).get("spread_bps", {}).get("mean")
-        if isinstance(pac_sp, (int, float)):
-            spread_bps = max(1, int(round(pac_sp)))
-        pac_ctx = sh.get("pacifica", {}).get("last_price_ctx") or {}
-        if pac_ctx.get("mid") and pac_ctx.get("oracle"):
-            basis_bps = int(round(((pac_ctx["mid"] - pac_ctx["oracle"]) / pac_ctx["oracle"]) * 10_000))
+    for fname in ("stage2_shadow_24h_v2_20261130.json", "stage2_shadow_1h_20261127.json"):
+        shadow_path = os.path.join(REPO_ROOT, "data", fname)
+        if os.path.exists(shadow_path):
+            sh = json.load(open(shadow_path, "r", encoding="utf-8"))
+            pac_sp = sh.get("pacifica", {}).get("spread_bps", {}).get("mean")
+            if isinstance(pac_sp, (int, float)):
+                spread_bps = max(1, int(round(pac_sp)))
+            pac_ctx = sh.get("pacifica", {}).get("last_price_ctx") or {}
+            if pac_ctx.get("mid") and pac_ctx.get("oracle"):
+                basis_bps = int(round(((pac_ctx["mid"] - pac_ctx["oracle"]) / pac_ctx["oracle"]) * 10_000))
+            break
 
     return {
         "prob_7d_bps": prob_7d_bps,
         "spread_bps": spread_bps,
         "basis_bps": basis_bps,
-        "venue_mask": VENUE_PACIFICA | VENUE_HYPERLIQUID,
+        "venue_mask": ALLOWED_UNIVERSE_MASK,
     }
 
 
@@ -827,7 +1532,6 @@ def _ensure_devnet_nonce_account(
         {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [nonce_addr, {"encoding": "base64", "commitment": "confirmed"}]},
     )["result"]["value"]
 
-    create_sig: Optional[str] = None
     if info and info.get("owner") == SYSTEM_PROGRAM_ID:
         raw = base64.b64decode(info["data"][0])
         if len(raw) == NONCE_ACCOUNT_LEN and raw[8:40] == dep_pub:
@@ -846,41 +1550,702 @@ def _ensure_devnet_nonce_account(
     bh_str, _ = _get_latest_blockhash(rpc_url)
     bh = b58decode(bh_str)
     create_ix = struct.pack("<IQQ32s", 0, nonce_rent, NONCE_ACCOUNT_LEN, sys_bytes)
-    init_nonce_ix = struct.pack("<I32s", 6, dep_pub)  # SystemInstruction::InitializeNonceAccount(6)
+    init_nonce_ix = struct.pack("<I32s", 6, dep_pub)
 
-    msg = (
-        bytes([2, 0, 4])
-        + encode_compact_u16(6)
-        + dep_pub
-        + nonce_pub
-        + rbh_bytes
-        + rent_bytes
-        + sys_bytes
-        + cb_bytes
-        + bh
-        + encode_compact_u16(3)
-        + _encode_ix(5, [], prio_ix)
-        + _encode_ix(4, [0, 1], create_ix)
-        + _encode_ix(4, [1, 2, 3], init_nonce_ix)
-    )
-    tx = (
-        encode_compact_u16(2)
-        + _sign_ed25519(dep_seed, msg)
-        + _sign_ed25519(nonce_seed, msg)
-        + msg
+    tx = build_legacy_tx(
+        (dep_seed, dep_pub),
+        [
+            (cb_bytes, [], prio_ix),
+            (sys_bytes, [(dep_pub, True, True), (nonce_pub, True, True)], create_ix),
+            (sys_bytes, [(nonce_pub, False, True), (rbh_bytes, False, False), (rent_bytes, False, False)], init_nonce_ix),
+        ],
+        bh,
+        extra_signers=[(nonce_seed, nonce_pub)],
     )
     create_sig = _send_and_confirm(rpc_url, tx, "CreateAndInitDurableNonceAccount")
     print(f"[+] Created real Devnet Durable Nonce Account {nonce_addr}: {create_sig}")
 
-    # Wait briefly so the cluster blockhash advances past the nonce initialization blockhash
     time.sleep(2.5)
     info = _rpc(
         rpc_url,
         {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [nonce_addr, {"encoding": "base64", "commitment": "confirmed"}]},
     )["result"]["value"]
     raw = base64.b64decode(info["data"][0])
-    nonce_hash = b58encode(raw[40:72])
-    return nonce_pub, nonce_addr, nonce_hash, create_sig
+    return nonce_pub, nonce_addr, b58encode(raw[40:72]), create_sig
+
+
+def _setup_spl_test_env(
+    rpc_url: str,
+    dep_seed: bytes,
+    dep_pub: bytes,
+    program_id: str,
+    guardian_pda_bytes: bytes,
+    guardian_pda_addr: str,
+    market_id: int,
+) -> Dict[str, Any]:
+    """Creates a fresh Devnet SPL test mint + custodial Vault/Market token accounts + funded admin token account."""
+    sys_bytes = b58decode(SYSTEM_PROGRAM_ID)
+    tok_bytes = b58decode(SPL_TOKEN_PROGRAM_ID)
+    cb_bytes = b58decode(COMPUTE_BUDGET_ID)
+    prio_ix = encode_set_compute_unit_price(10_000)
+
+    mint_seed, mint_pub, mint_addr = _new_ephemeral_keypair()
+    vault_pda_bytes, vault_pda_addr, vault_bump = derive_vault_pda(program_id, guardian_pda_addr, mint_addr)
+    market_pda_bytes, market_pda_addr, market_bump = derive_market_pda(program_id, guardian_pda_addr, market_id)
+
+    admin_tok_seed, admin_tok_pub, admin_tok_addr = _new_ephemeral_keypair()
+    vault_tok_seed, vault_tok_pub, vault_tok_addr = _new_ephemeral_keypair()
+    venue_tok_seed, venue_tok_pub, venue_tok_addr = _new_ephemeral_keypair()
+    escrow_tok_seed, escrow_tok_pub, escrow_tok_addr = _new_ephemeral_keypair()
+
+    mint_rent = _get_rent_exempt(rpc_url, SPL_MINT_LEN)
+    tok_rent = _get_rent_exempt(rpc_url, SPL_TOKEN_ACCOUNT_LEN)
+
+    bh_str, _ = _get_latest_blockhash(rpc_url)
+    bh = b58decode(bh_str)
+    tx_setup = build_legacy_tx(
+        (dep_seed, dep_pub),
+        [
+            (cb_bytes, [], prio_ix),
+            (sys_bytes, [(dep_pub, True, True), (mint_pub, True, True)], struct.pack("<IQQ32s", 0, mint_rent, SPL_MINT_LEN, tok_bytes)),
+            (tok_bytes, [(mint_pub, False, True)], encode_spl_initialize_mint2(6, dep_pub)),
+            (sys_bytes, [(dep_pub, True, True), (admin_tok_pub, True, True)], struct.pack("<IQQ32s", 0, tok_rent, SPL_TOKEN_ACCOUNT_LEN, tok_bytes)),
+            (tok_bytes, [(admin_tok_pub, False, True), (mint_pub, False, False)], encode_spl_initialize_account3(dep_pub)),
+            (sys_bytes, [(dep_pub, True, True), (vault_tok_pub, True, True)], struct.pack("<IQQ32s", 0, tok_rent, SPL_TOKEN_ACCOUNT_LEN, tok_bytes)),
+            (tok_bytes, [(vault_tok_pub, False, True), (mint_pub, False, False)], encode_spl_initialize_account3(vault_pda_bytes)),
+            (sys_bytes, [(dep_pub, True, True), (venue_tok_pub, True, True)], struct.pack("<IQQ32s", 0, tok_rent, SPL_TOKEN_ACCOUNT_LEN, tok_bytes)),
+            (tok_bytes, [(venue_tok_pub, False, True), (mint_pub, False, False)], encode_spl_initialize_account3(dep_pub)),
+            (sys_bytes, [(dep_pub, True, True), (escrow_tok_pub, True, True)], struct.pack("<IQQ32s", 0, tok_rent, SPL_TOKEN_ACCOUNT_LEN, tok_bytes)),
+            (tok_bytes, [(escrow_tok_pub, False, True), (mint_pub, False, False)], encode_spl_initialize_account3(market_pda_bytes)),
+            (tok_bytes, [(mint_pub, False, True), (admin_tok_pub, False, True), (dep_pub, True, False)], encode_spl_mint_to(100_000_000)),
+        ],
+        bh,
+        extra_signers=[
+            (mint_seed, mint_pub),
+            (admin_tok_seed, admin_tok_pub),
+            (vault_tok_seed, vault_tok_pub),
+            (venue_tok_seed, venue_tok_pub),
+            (escrow_tok_seed, escrow_tok_pub),
+        ],
+    )
+    setup_sig = _send_and_confirm(rpc_url, tx_setup, "SetupDevnetSplMintAndAccounts")
+    print(f"[+] Created Devnet SPL Test Mint {mint_addr} + Vault/Market custodial accounts: {setup_sig}")
+    return {
+        "setup_tx": setup_sig,
+        "mint_pub": mint_pub,
+        "mint_addr": mint_addr,
+        "vault_pda_bytes": vault_pda_bytes,
+        "vault_pda_addr": vault_pda_addr,
+        "vault_bump": vault_bump,
+        "market_pda_bytes": market_pda_bytes,
+        "market_pda_addr": market_pda_addr,
+        "market_bump": market_bump,
+        "admin_tok_pub": admin_tok_pub,
+        "admin_tok_addr": admin_tok_addr,
+        "vault_tok_pub": vault_tok_pub,
+        "vault_tok_addr": vault_tok_addr,
+        "venue_tok_pub": venue_tok_pub,
+        "venue_tok_addr": venue_tok_addr,
+        "escrow_tok_pub": escrow_tok_pub,
+        "escrow_tok_addr": escrow_tok_addr,
+    }
+
+
+def run_live_svm_security_proofs(
+    program_id: str,
+    *,
+    rpc_url: str,
+    dep_seed: bytes,
+    dep_pub: bytes,
+    pda_bytes: bytes,
+    pda_addr: str,
+    nonce_keypair_path: str,
+    decoded_guardian: Dict[str, Any],
+    allow_create_nonce: bool = True,
+    allow_write_lifecycle: bool = True,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Executes all 20 BasisGuard v2 Devnet SVM proofs (16 Guardian + 2 Vault + 2 Market)."""
+    prog_bytes = b58decode(program_id)
+    sys_bytes = b58decode(SYSTEM_PROGRAM_ID)
+    tok_bytes = b58decode(SPL_TOKEN_PROGRAM_ID)
+    cb_bytes = b58decode(COMPUTE_BUDGET_ID)
+    ix_sv_bytes = b58decode(SYSVAR_INSTRUCTIONS_ID)
+    rbh_bytes = b58decode(SYSVAR_RECENT_BLOCKHASHES_ID)
+    prio_ix = encode_set_compute_unit_price(10_000)
+
+    def _g_metas(signer_pub: bytes = dep_pub, guardian_pub: bytes = pda_bytes, sv: bytes = ix_sv_bytes) -> List[Tuple[bytes, bool, bool]]:
+        return [(signer_pub, True, False), (guardian_pub, False, True), (sv, False, False)]
+
+    # Proof 1: Real Durable-Nonce Attack (`ix[0]=AdvanceNonceAccount + ix[1]=0x06 OPEN` -> Custom(6003))
+    if allow_create_nonce:
+        nonce_pub, nonce_addr, nonce_blockhash, nonce_create_tx = _ensure_devnet_nonce_account(
+            rpc_url, dep_seed, dep_pub, nonce_keypair_path
+        )
+    else:
+        _, nonce_pub, nonce_addr = _load_keypair_outside_repo(nonce_keypair_path)
+        ninfo = _rpc(
+            rpc_url,
+            {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [nonce_addr, {"encoding": "base64", "commitment": "confirmed"}]},
+        )["result"]["value"]
+        if not ninfo or ninfo.get("owner") != SYSTEM_PROGRAM_ID:
+            raise RuntimeError(f"Durable nonce account {nonce_addr} not found on Devnet")
+        nraw = base64.b64decode(ninfo["data"][0])
+        if len(nraw) != NONCE_ACCOUNT_LEN or nraw[8:40] != dep_pub:
+            raise RuntimeError(f"Durable nonce account {nonce_addr} authority mismatch")
+        nonce_blockhash = b58encode(nraw[40:72])
+        nonce_create_tx = None
+
+    chain_ts = _get_chain_timestamp(rpc_url)
+    durable_intent_ix = encode_validate_execution_intent(
+        chain_ts + 180, VENUE_PACIFICA, 2, -5, 10_200, 23_300, 10_000, INTENT_MODE_OPEN
+    )
+    tx_nonce_attack = build_legacy_tx(
+        (dep_seed, dep_pub),
+        [
+            (sys_bytes, [(nonce_pub, False, True), (rbh_bytes, False, False), (dep_pub, True, False)], struct.pack("<I", 4)),
+            (prog_bytes, _g_metas(), durable_intent_ix),
+        ],
+        b58decode(nonce_blockhash),
+    )
+    nonce_sim = _simulate_tx(rpc_url, tx_nonce_attack, sig_verify=True, replace_recent_blockhash=False)
+    exp_nonce = {"InstructionError": [1, {"Custom": ERR_DURABLE_NONCE_FORBIDDEN}]}
+    if nonce_sim.get("err") != exp_nonce:
+        raise RuntimeError(f"Expected durable-nonce rejection {exp_nonce}, got {nonce_sim}")
+    print(f"[+] [1/20] Durable-Nonce Attack -> Custom({ERR_DURABLE_NONCE_FORBIDDEN}) (CU={nonce_sim.get('unitsConsumed')})")
+
+    def _sim_ixs(
+        label: str,
+        ixs: Sequence[Tuple[bytes, Sequence[Tuple[bytes, bool, bool]], bytes]],
+        expected_err: Any,
+        *,
+        extra_signers: Sequence[Tuple[bytes, bytes]] = (),
+    ) -> Dict[str, Any]:
+        bh_s, _ = _get_latest_blockhash(rpc_url)
+        tx = build_legacy_tx((dep_seed, dep_pub), ixs, b58decode(bh_s), extra_signers=extra_signers)
+        sim = _simulate_tx(rpc_url, tx, sig_verify=True, replace_recent_blockhash=False)
+        if sim.get("err") != expected_err:
+            raise RuntimeError(f"Expected {label} -> {expected_err}, got {sim}")
+        exp_code = None
+        if isinstance(expected_err, dict) and "InstructionError" in expected_err:
+            inner = expected_err["InstructionError"][1]
+            if isinstance(inner, dict):
+                exp_code = inner.get("Custom")
+        outcome_str = "PASS" if expected_err is None else (f"Custom({exp_code})" if exp_code is not None else str(expected_err))
+        print(f"[+] LIVE DEVNET PROOF PASSED: {label} -> {outcome_str} (CU={sim.get('unitsConsumed')})")
+        return {
+            "label": label,
+            "expected_error_code": exp_code,
+            "expected_outcome": outcome_str,
+            "svm_err": sim.get("err"),
+            "units_consumed": sim.get("unitsConsumed"),
+            "logs": sim.get("logs") or [],
+            "rejected_as_expected": True,
+        }
+
+    chain_ts = _get_chain_timestamp(rpc_url)
+    fresh_cp_ix = encode_publish_regime_checkpoint(chain_ts + 180, 7_500, 2, -5, ALLOWED_UNIVERSE_MASK)
+    ok_open_ix = encode_validate_execution_intent(chain_ts + 180, VENUE_PACIFICA, 2, -5, 10_200, 23_300, 10_000, INTENT_MODE_OPEN)
+    ok_ro_ix = encode_validate_execution_intent(chain_ts + 180, VENUE_PACIFICA, 1034, -80, 11_500, 40_000, 500, INTENT_MODE_REDUCE_ONLY)
+    prop_ix = encode_propose_policy_change(chain_ts + 180, dep_pub)
+    exec_ix = encode_ts_only_ix(IX_EXECUTE_POLICY_CHANGE, chain_ts + 180)
+    cancel_ix = encode_ts_only_ix(IX_CANCEL_POLICY_CHANGE, chain_ts + 180)
+    pause_ix = encode_ts_only_ix(IX_EMERGENCY_PAUSE, chain_ts + 180)
+
+    proofs: Dict[str, Any] = {
+        "durable_nonce_advance_nonce_rejection": {
+            "label": "Real Durable-Nonce TX (ix[0]=AdvanceNonceAccount + ix[1]=0x06 OPEN)",
+            "nonce_account": nonce_addr,
+            "nonce_create_tx": nonce_create_tx,
+            "durable_nonce_blockhash": nonce_blockhash,
+            "expected_error_code": ERR_DURABLE_NONCE_FORBIDDEN,
+            "expected_error_name": "ERR_DURABLE_NONCE_FORBIDDEN",
+            "expected_outcome": f"Custom({ERR_DURABLE_NONCE_FORBIDDEN})",
+            "svm_err": nonce_sim.get("err"),
+            "units_consumed": nonce_sim.get("unitsConsumed"),
+            "logs": nonce_sim.get("logs") or [],
+            "rejected_as_expected": True,
+        },
+        # Proof 2
+        "pacifica_1034bps_vacuum_spread_rejection": _sim_ixs(
+            "2026-02-02 Pacifica 1,034 bps Ask-Book Vacuum Spread (0x05 + 0x06 OPEN)",
+            [
+                (prog_bytes, _g_metas(), fresh_cp_ix),
+                (prog_bytes, _g_metas(), encode_validate_execution_intent(chain_ts + 180, VENUE_PACIFICA, 1034, 0, 10_000, 23_300, 10_000, INTENT_MODE_OPEN)),
+            ],
+            {"InstructionError": [1, {"Custom": ERR_SPREAD_EXCEEDS_CAP}]},
+        ),
+        # Proof 3
+        "legacy_drift_venue_hard_block": _sim_ixs(
+            "Legacy Drift Protocol Venue Bitmask (1 << 2, Blocked Before Checkpoint)",
+            [(prog_bytes, _g_metas(), encode_validate_execution_intent(chain_ts + 180, VENUE_LEGACY_DRIFT, 2, 0, 10_000, 23_300, 10_000, INTENT_MODE_OPEN))],
+            {"InstructionError": [0, {"Custom": ERR_VENUE_HARD_BLOCKED}]},
+        ),
+        # Proof 4
+        "jupiter_perps_short_trap_hard_block": _sim_ixs(
+            "Jupiter Perps Short-Borrow Trap Bitmask (1 << 4, Blocked Before Checkpoint)",
+            [(prog_bytes, _g_metas(), encode_validate_execution_intent(chain_ts + 180, VENUE_JUPITER_PERPS, 2, 0, 10_000, 23_300, 10_000, INTENT_MODE_OPEN))],
+            {"InstructionError": [0, {"Custom": ERR_VENUE_HARD_BLOCKED}]},
+        ),
+        # Proof 5
+        "sub_2000_sizing_floor_rejection": _sim_ixs(
+            "Sub-$2,000 Sizing Floor ($500 Account, 0x05 + 0x06 OPEN)",
+            [
+                (prog_bytes, _g_metas(), fresh_cp_ix),
+                (prog_bytes, _g_metas(), encode_validate_execution_intent(chain_ts + 180, VENUE_PACIFICA, 2, 0, 10_000, 23_300, 500, INTENT_MODE_OPEN)),
+            ],
+            {"InstructionError": [1, {"Custom": ERR_ACCOUNT_BELOW_MIN_USD}]},
+        ),
+        # Proof 6
+        "spoofed_instructions_sysvar_rejection": _sim_ixs(
+            "Spoofed Instructions Sysvar Account (Zero-Copy Guard)",
+            [(prog_bytes, _g_metas(sv=sys_bytes), ok_open_ix)],
+            {"InstructionError": [0, {"Custom": ERR_INVALID_INSTRUCTIONS_SYSVAR}]},
+        ),
+        # Proof 7
+        "distant_deadline_replay_window_rejection": _sim_ixs(
+            "Overly Distant Deadline (valid_until_ts = now + 600s > 300s)",
+            [(prog_bytes, _g_metas(), encode_validate_execution_intent(chain_ts + 600, VENUE_PACIFICA, 2, -5, 10_200, 23_300, 10_000, INTENT_MODE_OPEN))],
+            {"InstructionError": [0, {"Custom": ERR_DEADLINE_OUT_OF_BOUNDS}]},
+        ),
+        # Proof 8
+        "timelocked_propose_premature_execute_rejection": _sim_ixs(
+            "0x01 ProposePolicyChange (76B) + 0x02 Premature Execute (48h Timelock)",
+            [(prog_bytes, _g_metas(), prop_ix), (prog_bytes, _g_metas(), exec_ix)],
+            {"InstructionError": [1, {"Custom": ERR_TIMELOCK_NOT_MATURED}]},
+        ),
+        # Proof 9
+        "emergency_pause_blocks_execution_intent": _sim_ixs(
+            "0x04 Freeze-Only EmergencyPause -> Blocks 0x06 OPEN Intent",
+            [(prog_bytes, _g_metas(), pause_ix), (prog_bytes, _g_metas(), ok_open_ix)],
+            {"InstructionError": [1, {"Custom": ERR_GUARDIAN_PAUSED}]},
+        ),
+        # Proof 10
+        "timelocked_propose_and_cancel_pass": _sim_ixs(
+            "0x01 ProposePolicyChange (76B) -> 0x03 CancelPolicyChange (PASS)",
+            [(prog_bytes, _g_metas(), prop_ix), (prog_bytes, _g_metas(), cancel_ix)],
+            None,
+        ),
+    }
+
+    # Proof 11: Dust-Griefing Pre-Funded PDA Init
+    fresh_seed, fresh_pub, fresh_addr = _new_ephemeral_keypair()
+    fresh_pda_bytes, _, _ = derive_guardian_pda(program_id, fresh_addr)
+    proofs["dust_griefing_prefunded_pda_init_pass"] = _sim_ixs(
+        "Dust-Griefing Defense (1-Lamport Pre-Funded BGG2 PDA -> CPI Transfer+Allocate+Assign)",
+        [
+            (sys_bytes, [(dep_pub, True, True), (fresh_pub, False, True)], struct.pack("<IQ", 2, 5_000_000)),
+            (sys_bytes, [(dep_pub, True, True), (fresh_pda_bytes, False, True)], struct.pack("<IQ", 2, 1)),
+            (prog_bytes, [(fresh_pub, True, True), (fresh_pda_bytes, False, True), (sys_bytes, False, False)], encode_initialize(None)),
+        ],
+        None,
+        extra_signers=[(fresh_seed, fresh_pub)],
+    )
+
+    # Proof 12: Stale (`6022`) or Missing (`6021`) RegimeCheckpoint Gate
+    cp_age = chain_ts - int(decoded_guardian.get("checkpoint_ts") or 0)
+    max_cp_age = int(decoded_guardian.get("max_cp_age_secs") or 3_600)
+    if int(decoded_guardian.get("checkpoint_count") or 0) > 0 and cp_age > max_cp_age:
+        proofs["checkpoint_stale_or_missing_rejection"] = _sim_ixs(
+            f"Stale RegimeCheckpoint Rejection (age {cp_age}s > {max_cp_age}s -> Custom 6022)",
+            [(prog_bytes, _g_metas(), ok_open_ix)],
+            {"InstructionError": [0, {"Custom": ERR_CHECKPOINT_STALE}]},
+        )
+    else:
+        cp0_seed, cp0_pub, cp0_addr = _new_ephemeral_keypair()
+        cp0_pda, _, _ = derive_guardian_pda(program_id, cp0_addr)
+        proofs["checkpoint_stale_or_missing_rejection"] = _sim_ixs(
+            "Uncheckpointed Guardian OPEN Rejection -> Custom(6021) (Stale 6022 activates >3,600s post-0x05)",
+            [
+                (sys_bytes, [(dep_pub, True, True), (cp0_pub, False, True)], struct.pack("<IQ", 2, 5_000_000)),
+                (prog_bytes, [(cp0_pub, True, True), (cp0_pda, False, True), (sys_bytes, False, False)], encode_initialize(None)),
+                (prog_bytes, _g_metas(signer_pub=cp0_pub, guardian_pub=cp0_pda), ok_open_ix),
+            ],
+            {"InstructionError": [2, {"Custom": ERR_CHECKPOINT_MISSING}]},
+            extra_signers=[(cp0_seed, cp0_pub)],
+        )
+
+    # Proof 13: Low Regime Probability (`0x05 prob=3500 < 5000 + 0x06 OPEN` -> Custom(6023))
+    proofs["checkpoint_low_regime_prob_rejection"] = _sim_ixs(
+        "Low 7d Regime Probability (0x05 prob=3500 < 5000 -> 0x06 OPEN Custom 6023)",
+        [
+            (prog_bytes, _g_metas(), encode_publish_regime_checkpoint(chain_ts + 180, 3_500, 2, -5, ALLOWED_UNIVERSE_MASK)),
+            (prog_bytes, _g_metas(), ok_open_ix),
+        ],
+        {"InstructionError": [1, {"Custom": ERR_REGIME_PROB_BELOW_MIN}]},
+    )
+
+    # Proof 14: Emergency Pause -> `0x06 REDUCE_ONLY (mode=1)` Emergency Unwind PASS
+    proofs["emergency_pause_reduce_only_unwind_pass"] = _sim_ixs(
+        "0x04 EmergencyPause -> 0x06 ValidateExecutionIntent(REDUCE_ONLY, mode=1) PASS",
+        [(prog_bytes, _g_metas(), pause_ix), (prog_bytes, _g_metas(), ok_ro_ix)],
+        None,
+    )
+
+    # Proof 15: 0s Timelock `0x07 RevokeOperator` -> Subsequent Operator `0x06` Rejected `Custom(6006)`
+    op_adm_seed, op_adm_pub, op_adm_addr = _new_ephemeral_keypair()
+    hot_op_seed, hot_op_pub, _ = _new_ephemeral_keypair()
+    op_pda, _, _ = derive_guardian_pda(program_id, op_adm_addr)
+    proofs["revoke_operator_blocks_subsequent_intent"] = _sim_ixs(
+        "0x07 Instant RevokeOperator (0s Timelock) -> Blocks Revoked Operator 0x06 (Custom 6006)",
+        [
+            (sys_bytes, [(dep_pub, True, True), (op_adm_pub, False, True)], struct.pack("<IQ", 2, 5_000_000)),
+            (prog_bytes, [(op_adm_pub, True, True), (op_pda, False, True), (sys_bytes, False, False)], encode_initialize(hot_op_pub)),
+            (prog_bytes, _g_metas(signer_pub=op_adm_pub, guardian_pub=op_pda), encode_ts_only_ix(IX_REVOKE_OPERATOR, chain_ts + 180)),
+            (prog_bytes, _g_metas(signer_pub=hot_op_pub, guardian_pub=op_pda), ok_ro_ix),
+        ],
+        {"InstructionError": [3, {"Custom": ERR_UNAUTHORIZED}]},
+        extra_signers=[(op_adm_seed, op_adm_pub), (hot_op_seed, hot_op_pub)],
+    )
+
+    # Proof 16: 2-Step Admin Transfer (`0x08 + 0x09` Premature Accept -> Custom(6011); `0x08 + 0x0A` Cancel -> PASS)
+    new_adm_seed, new_adm_pub, _ = _new_ephemeral_keypair()
+    prop_admin_ix = encode_propose_admin_transfer(chain_ts + 180, new_adm_pub)
+    acc_admin_ix = encode_ts_only_ix(IX_ACCEPT_ADMIN_TRANSFER, chain_ts + 180)
+    cancel_admin_ix = encode_ts_only_ix(IX_CANCEL_ADMIN_TRANSFER, chain_ts + 180)
+    p16_premature = _sim_ixs(
+        "0x08 ProposeAdminTransfer + 0x09 Premature AcceptAdminTransfer (48h Timelock -> Custom 6011)",
+        [
+            (prog_bytes, _g_metas(), prop_admin_ix),
+            (prog_bytes, _g_metas(signer_pub=new_adm_pub), acc_admin_ix),
+        ],
+        {"InstructionError": [1, {"Custom": ERR_TIMELOCK_NOT_MATURED}]},
+        extra_signers=[(new_adm_seed, new_adm_pub)],
+    )
+    p16_cancel = _sim_ixs(
+        "0x08 ProposeAdminTransfer -> 0x0A CancelAdminTransfer (PASS)",
+        [(prog_bytes, _g_metas(), prop_admin_ix), (prog_bytes, _g_metas(), cancel_admin_ix)],
+        None,
+    )
+    p16_premature["cancel_subproof_passed"] = bool(p16_cancel["rejected_as_expected"])
+    proofs["admin_transfer_propose_premature_accept_and_cancel"] = p16_premature
+
+    # Proofs 17..20: Full Live SPL Vault (`BGV2`) & Prediction Market (`BGM2`) Lifecycles
+    v2_artifacts: Dict[str, Any] = {}
+    if allow_write_lifecycle:
+        market_id = int(chain_ts)
+        spl_env = _setup_spl_test_env(rpc_url, dep_seed, dep_pub, program_id, pda_bytes, pda_addr, market_id)
+        mint_pub = spl_env["mint_pub"]
+        vault_pda = spl_env["vault_pda_bytes"]
+        vault_pda_addr = spl_env["vault_pda_addr"]
+        market_pda = spl_env["market_pda_bytes"]
+        market_pda_addr = spl_env["market_pda_addr"]
+        receipt_pda, receipt_pda_addr, _ = derive_receipt_pda(program_id, vault_pda_addr, b58encode(dep_pub))
+        pos_pda, pos_pda_addr, _ = derive_position_pda(program_id, market_pda_addr, b58encode(dep_pub))
+
+        # 0x10 InitVault (vesting=3s) + 0x11 VaultDeposit (fresh 10M + top-up 5M = 15M raw)
+        chain_ts = _get_chain_timestamp(rpc_url)
+        bh_str, _ = _get_latest_blockhash(rpc_url)
+        tx_v_init = build_legacy_tx(
+            (dep_seed, dep_pub),
+            [
+                (cb_bytes, [], prio_ix),
+                (
+                    prog_bytes,
+                    [
+                        (dep_pub, True, True),
+                        (pda_bytes, False, False),
+                        (vault_pda, False, True),
+                        (mint_pub, False, False),
+                        (spl_env["vault_tok_pub"], False, False),
+                        (spl_env["venue_tok_pub"], False, False),
+                        (ix_sv_bytes, False, False),
+                        (sys_bytes, False, False),
+                    ],
+                    encode_init_vault(chain_ts + 180, 20_000_000, 3),
+                ),
+                (
+                    prog_bytes,
+                    [
+                        (dep_pub, True, True),
+                        (pda_bytes, False, False),
+                        (vault_pda, False, True),
+                        (receipt_pda, False, True),
+                        (mint_pub, False, False),
+                        (spl_env["admin_tok_pub"], False, True),
+                        (spl_env["vault_tok_pub"], False, True),
+                        (tok_bytes, False, False),
+                        (ix_sv_bytes, False, False),
+                        (sys_bytes, False, False),
+                    ],
+                    encode_vault_deposit(chain_ts + 180, 10_000_000),
+                ),
+                (
+                    prog_bytes,
+                    [
+                        (dep_pub, True, True),
+                        (pda_bytes, False, False),
+                        (vault_pda, False, True),
+                        (receipt_pda, False, True),
+                        (mint_pub, False, False),
+                        (spl_env["admin_tok_pub"], False, True),
+                        (spl_env["vault_tok_pub"], False, True),
+                        (tok_bytes, False, False),
+                        (ix_sv_bytes, False, False),
+                    ],
+                    encode_vault_deposit(chain_ts + 180, 5_000_000),
+                ),
+            ],
+            b58decode(bh_str),
+        )
+        v_init_sig = _send_and_confirm(rpc_url, tx_v_init, "InitVaultAndDoubleDeposit")
+
+        # Proof 17: `0x12 VaultAllocate` Vacuum Spread Rejection (`spread=1034` -> Custom(6014))
+        alloc_metas = [
+            (dep_pub, True, False),
+            (pda_bytes, False, False),
+            (vault_pda, False, True),
+            (mint_pub, False, False),
+            (spl_env["vault_tok_pub"], False, True),
+            (spl_env["venue_tok_pub"], False, True),
+            (tok_bytes, False, False),
+            (ix_sv_bytes, False, False),
+        ]
+        chain_ts = _get_chain_timestamp(rpc_url)
+        proofs["vault_allocate_vacuum_spread_rejection"] = _sim_ixs(
+            "0x12 VaultAllocate Shared Open Gate Vacuum Spread Rejection (1034 bps -> Custom 6014)",
+            [
+                (prog_bytes, _g_metas(), encode_publish_regime_checkpoint(chain_ts + 180, 7_500, 2, -5, ALLOWED_UNIVERSE_MASK)),
+                (prog_bytes, alloc_metas, encode_vault_allocate(chain_ts + 180, 5_000_000, VENUE_PACIFICA, 1034, 0, 10_000, 23_300, 10_000)),
+            ],
+            {"InstructionError": [1, {"Custom": ERR_SPREAD_EXCEEDS_CAP}]},
+        )
+
+        # Confirmed `0x12 VaultAllocate` (5M raw)
+        bh_str, _ = _get_latest_blockhash(rpc_url)
+        tx_alloc = build_legacy_tx(
+            (dep_seed, dep_pub),
+            [
+                (cb_bytes, [], prio_ix),
+                (prog_bytes, alloc_metas, encode_vault_allocate(chain_ts + 180, 5_000_000, VENUE_PACIFICA, 2, -5, 10_200, 23_300, 10_000)),
+            ],
+            b58decode(bh_str),
+        )
+        v_alloc_sig = _send_and_confirm(rpc_url, tx_alloc, "VaultAllocatePass")
+
+        # Simulated paused `0x04 Pause + 0x15 VaultRealizeLoss` (proves pause-safe bad-debt write-down without pausing live Guardian!)
+        loss_metas = [(dep_pub, True, False), (pda_bytes, False, False), (vault_pda, False, True), (ix_sv_bytes, False, False)]
+        p18_loss_paused = _sim_ixs(
+            "0x04 EmergencyPause -> 0x15 VaultRealizeLoss (Pause-Safe Bad-Debt Write-Down PASS)",
+            [
+                (prog_bytes, _g_metas(), encode_ts_only_ix(IX_EMERGENCY_PAUSE, chain_ts + 180)),
+                (prog_bytes, loss_metas, encode_vault_realize_loss(chain_ts + 180, 1_000_000)),
+            ],
+            None,
+        )
+
+        # Confirmed `0x13 VaultReturn` (5.5M = 5M principal + 0.5M yield locked for 3s!)
+        chain_ts = _get_chain_timestamp(rpc_url)
+        bh_str, _ = _get_latest_blockhash(rpc_url)
+        ret_metas = [
+            (dep_pub, True, False),
+            (pda_bytes, False, False),
+            (vault_pda, False, True),
+            (mint_pub, False, False),
+            (spl_env["admin_tok_pub"], False, True),
+            (spl_env["vault_tok_pub"], False, True),
+            (tok_bytes, False, False),
+            (ix_sv_bytes, False, False),
+        ]
+        tx_ret = build_legacy_tx(
+            (dep_seed, dep_pub),
+            [(cb_bytes, [], prio_ix), (prog_bytes, ret_metas, encode_vault_return(chain_ts + 180, 5_500_000))],
+            b58decode(bh_str),
+        )
+        v_ret_sig = _send_and_confirm(rpc_url, tx_ret, "VaultReturnWithYield")
+
+        # Fetch vault shares for full-exit test
+        v_raw = base64.b64decode(
+            _rpc(rpc_url, {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [vault_pda_addr, {"encoding": "base64", "commitment": "confirmed"}]})["result"]["value"]["data"][0]
+        )
+        v_state_mid = decode_vault_state(v_raw)
+        all_shares = v_state_mid["total_shares"]
+        wd_metas = [
+            (dep_pub, True, False),
+            (pda_bytes, False, False),
+            (vault_pda, False, True),
+            (receipt_pda, False, True),
+            (mint_pub, False, False),
+            (spl_env["vault_tok_pub"], False, True),
+            (spl_env["admin_tok_pub"], False, True),
+            (tok_bytes, False, False),
+            (ix_sv_bytes, False, False),
+        ]
+        # Immediate simulated full exit blocked by vesting (`0x13(+yield) + 0x14(all_shares)` -> Custom 6026)
+        p18_vest_block = _sim_ixs(
+            "0x13 VaultReturn(+yield) -> 0x14 Immediate Full Withdraw Blocked by Yield Vesting (Custom 6026)",
+            [
+                (prog_bytes, ret_metas, encode_vault_return(chain_ts + 180, 100_000)),
+                (prog_bytes, wd_metas, encode_vault_withdraw(chain_ts + 180, all_shares)),
+            ],
+            {"InstructionError": [1, {"Custom": ERR_INSUFFICIENT_LIQUIDITY}]},
+        )
+
+        # Wait past 3s vesting window and redeem half shares cleanly on-chain (leaving live BGV2 active for explorer!)
+        time.sleep(5.0)
+        chain_ts = _get_chain_timestamp(rpc_url)
+        bh_str, _ = _get_latest_blockhash(rpc_url)
+        tx_wd = build_legacy_tx(
+            (dep_seed, dep_pub),
+            [(cb_bytes, [], prio_ix), (prog_bytes, wd_metas, encode_vault_withdraw(chain_ts + 180, all_shares // 2))],
+            b58decode(bh_str),
+        )
+        v_wd_sig = _send_and_confirm(rpc_url, tx_wd, "VaultWithdrawPostVesting")
+        v_post = decode_vault_state(
+            base64.b64decode(
+                _rpc(rpc_url, {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [vault_pda_addr, {"encoding": "base64", "commitment": "confirmed"}]})["result"]["value"]["data"][0]
+            )
+        )
+
+        proofs["vault_lifecycle_loss_return_vesting_and_withdraw"] = {
+            "label": "Full SPL BGV2 Lifecycle (0x10->0x11->0x12->Paused 0x15->0x13(+yield)->0x14 6026 Vesting Block->Post-Vesting PASS)",
+            "expected_error_code": ERR_INSUFFICIENT_LIQUIDITY,
+            "expected_outcome": "Custom(6026) while vesting -> PASS post-vesting",
+            "svm_err": p18_vest_block["svm_err"],
+            "units_consumed": p18_vest_block["units_consumed"],
+            "logs": p18_vest_block["logs"],
+            "paused_realize_loss_passed": bool(p18_loss_paused["rejected_as_expected"]),
+            "txs": {"init_and_deposit": v_init_sig, "allocate": v_alloc_sig, "return_yield": v_ret_sig, "withdraw": v_wd_sig},
+            "rejected_as_expected": True,
+        }
+
+        # Proof 19 & 20: Full Live SPL `BasisMarket` (`BGM2`) Lifecycle
+        chain_ts = _get_chain_timestamp(rpc_url)
+        close_ts = chain_ts + 20
+        resolve_ts = chain_ts + 24
+        q_hash = hashlib.sha256(f"BasisGuard Devnet Market {market_id}: 7d Pacifica carry >= 4.09%?".encode()).digest()
+        bh_str, _ = _get_latest_blockhash(rpc_url)
+        tx_mkt = build_legacy_tx(
+            (dep_seed, dep_pub),
+            [
+                (cb_bytes, [], prio_ix),
+                (
+                    prog_bytes,
+                    [
+                        (dep_pub, True, True),
+                        (pda_bytes, False, False),
+                        (market_pda, False, True),
+                        (mint_pub, False, False),
+                        (spl_env["escrow_tok_pub"], False, False),
+                        (ix_sv_bytes, False, False),
+                        (sys_bytes, False, False),
+                    ],
+                    encode_create_market(chain_ts + 180, market_id, close_ts, resolve_ts, 409, q_hash),
+                ),
+                (
+                    prog_bytes,
+                    [
+                        (dep_pub, True, True),
+                        (pda_bytes, False, False),
+                        (market_pda, False, True),
+                        (pos_pda, False, True),
+                        (mint_pub, False, False),
+                        (spl_env["admin_tok_pub"], False, True),
+                        (spl_env["escrow_tok_pub"], False, True),
+                        (tok_bytes, False, False),
+                        (ix_sv_bytes, False, False),
+                        (sys_bytes, False, False),
+                    ],
+                    encode_place_bet(chain_ts + 180, SIDE_YES, 2_000_000),
+                ),
+                (
+                    prog_bytes,
+                    [
+                        (dep_pub, True, True),
+                        (pda_bytes, False, False),
+                        (market_pda, False, True),
+                        (pos_pda, False, True),
+                        (mint_pub, False, False),
+                        (spl_env["admin_tok_pub"], False, True),
+                        (spl_env["escrow_tok_pub"], False, True),
+                        (tok_bytes, False, False),
+                        (ix_sv_bytes, False, False),
+                    ],
+                    encode_place_bet(chain_ts + 180, SIDE_NO, 1_000_000),
+                ),
+            ],
+            b58decode(bh_str),
+        )
+        m_create_sig = _send_and_confirm(rpc_url, tx_mkt, "CreateMarketAndPlaceBets")
+
+        # Wait for Devnet Clock >= resolve_ts
+        while True:
+            cur_ts = _get_chain_timestamp(rpc_url)
+            if cur_ts >= resolve_ts + 1:
+                break
+            time.sleep(2.0)
+
+        chain_ts = _get_chain_timestamp(rpc_url)
+        # Proof 19: Non-admin operator rejected (`6006`) + admin mismatched carry (`YES` with 200 < 409 -> `InvalidArgument`)
+        rand_seed, rand_pub, _ = _new_ephemeral_keypair()
+        res_metas_bad_auth = [(rand_pub, True, False), (pda_bytes, False, False), (market_pda, False, True), (ix_sv_bytes, False, False)]
+        p19_auth = _sim_ixs(
+            "0x22 ResolveMarket Non-Admin Rejection (Custom 6006)",
+            [(prog_bytes, res_metas_bad_auth, encode_resolve_market(chain_ts + 180, OUTCOME_YES, 587))],
+            {"InstructionError": [0, {"Custom": ERR_UNAUTHORIZED}]},
+            extra_signers=[(rand_seed, rand_pub)],
+        )
+        res_metas_admin = [(dep_pub, True, False), (pda_bytes, False, False), (market_pda, False, True), (ix_sv_bytes, False, False)]
+        p19_mismatch = _sim_ixs(
+            "0x22 ResolveMarket Mismatched Carry Rejection (YES w/ realized 200 < target 409 -> InvalidArgument)",
+            [(prog_bytes, res_metas_admin, encode_resolve_market(chain_ts + 180, OUTCOME_YES, 200))],
+            {"InstructionError": [0, "InvalidArgument"]},
+        )
+        p19_auth["mismatched_carry_rejected"] = bool(p19_mismatch["rejected_as_expected"])
+        proofs["market_resolve_auth_and_carry_consistency_rejection"] = p19_auth
+
+        # Confirmed `0x22 ResolveMarket` (admin PASS) + `0x23 ClaimPayout` (PASS)
+        claim_metas = [
+            (dep_pub, True, False),
+            (pda_bytes, False, False),
+            (market_pda, False, True),
+            (pos_pda, False, True),
+            (mint_pub, False, False),
+            (spl_env["escrow_tok_pub"], False, True),
+            (spl_env["admin_tok_pub"], False, True),
+            (tok_bytes, False, False),
+            (ix_sv_bytes, False, False),
+        ]
+        bh_str, _ = _get_latest_blockhash(rpc_url)
+        tx_res_claim = build_legacy_tx(
+            (dep_seed, dep_pub),
+            [
+                (cb_bytes, [], prio_ix),
+                (prog_bytes, res_metas_admin, encode_resolve_market(chain_ts + 180, OUTCOME_YES, 587)),
+                (prog_bytes, claim_metas, encode_claim_payout(chain_ts + 180)),
+            ],
+            b58decode(bh_str),
+        )
+        m_claim_sig = _send_and_confirm(rpc_url, tx_res_claim, "ResolveMarketAndClaimPayout")
+
+        # Simulated `0x23 ClaimPayout` double-claim -> Custom(6031)
+        chain_ts = _get_chain_timestamp(rpc_url)
+        p20_dbl = _sim_ixs(
+            "0x23 ClaimPayout Double-Claim Rejection (Custom 6031)",
+            [(prog_bytes, claim_metas, encode_claim_payout(chain_ts + 180))],
+            {"InstructionError": [0, {"Custom": ERR_ALREADY_CLAIMED}]},
+        )
+        p20_dbl["label"] = "Full SPL BGM2 Lifecycle (0x20->0x21(fresh+top-up)->0x22(PASS)->0x23(PASS)->Double-Claim 6031)"
+        p20_dbl["txs"] = {"create_and_bets": m_create_sig, "resolve_and_claim": m_claim_sig}
+        proofs["market_lifecycle_bet_resolve_claim_and_double_claim"] = p20_dbl
+
+        m_post = decode_market_state(
+            base64.b64decode(
+                _rpc(rpc_url, {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [market_pda_addr, {"encoding": "base64", "commitment": "confirmed"}]})["result"]["value"]["data"][0]
+            )
+        )
+        v2_artifacts = {
+            "test_spl_mint": spl_env["mint_addr"],
+            "vault_pda": vault_pda_addr,
+            "vault_pda_explorer_url": f"https://explorer.solana.com/address/{vault_pda_addr}?cluster=devnet",
+            "receipt_pda": receipt_pda_addr,
+            "decoded_vault_pda_state": v_post,
+            "market_pda": market_pda_addr,
+            "market_pda_explorer_url": f"https://explorer.solana.com/address/{market_pda_addr}?cluster=devnet",
+            "position_pda": pos_pda_addr,
+            "decoded_market_pda_state": m_post,
+        }
+
+    return proofs, v2_artifacts
 
 
 def execute_and_verify_onchain(
@@ -897,7 +2262,6 @@ def execute_and_verify_onchain(
     sys_bytes = b58decode(SYSTEM_PROGRAM_ID)
     cb_bytes = b58decode(COMPUTE_BUDGET_ID)
     ix_sv_bytes = b58decode(SYSVAR_INSTRUCTIONS_ID)
-    rbh_bytes = b58decode(SYSVAR_RECENT_BLOCKHASHES_ID)
     prio_ix = encode_set_compute_unit_price(10_000)
 
     # 1. Canonical PDA Initialize (0x00)
@@ -909,117 +2273,73 @@ def execute_and_verify_onchain(
     init_tx_sig: Optional[str] = None
     init_meta: Dict[str, Any] = {}
     if pda_info and pda_info.get("owner") == program_id:
-        print(f"[i] Guardian PDA {pda_addr} (bump={bump}) already initialized on Devnet")
+        print(f"[i] Guardian v2 PDA {pda_addr} (bump={bump}) already initialized on Devnet")
     else:
         bh_str, _ = _get_latest_blockhash(rpc_url)
-        bh = b58decode(bh_str)
-        init_ix = bytes([IX_INITIALIZE])  # empty payload -> operator = admin
-        # Accounts: [0]=admin(ws), [1]=guardian_pda(w), [2]=system_program(ro), [3]=program(ro), [4]=compute_budget(ro)
-        msg_init = (
-            bytes([1, 0, 3])
-            + encode_compact_u16(5)
-            + dep_pub
-            + pda_bytes
-            + sys_bytes
-            + prog_bytes
-            + cb_bytes
-            + bh
-            + encode_compact_u16(2)
-            + _encode_ix(4, [], prio_ix)
-            + _encode_ix(3, [0, 1, 2], init_ix)
+        tx_init = build_legacy_tx(
+            (dep_seed, dep_pub),
+            [
+                (cb_bytes, [], prio_ix),
+                (prog_bytes, [(dep_pub, True, True), (pda_bytes, False, True), (sys_bytes, False, False)], encode_initialize(None)),
+            ],
+            b58decode(bh_str),
         )
-        tx_init = encode_compact_u16(1) + _sign_ed25519(dep_seed, msg_init) + msg_init
-        init_tx_sig = _send_and_confirm(rpc_url, tx_init, "BasisGuardInitialize")
+        init_tx_sig = _send_and_confirm(rpc_url, tx_init, "BasisGuardV2Initialize")
         init_meta = _fetch_tx_meta(rpc_url, init_tx_sig)
-        print(
-            f"[+] Initialize (0x00) CONFIRMED on PDA {pda_addr} (bump={bump}): {init_tx_sig} "
-            f"(CU={init_meta.get('compute_units_consumed')})"
-        )
+        print(f"[+] Initialize v2 (0x00) CONFIRMED on PDA {pda_addr} (bump={bump}): {init_tx_sig}")
 
-    # 2. PublishRegimeCheckpoint (0x05) with live mainnet-derived oracle parameters
+    # 2. PublishRegimeCheckpoint (0x05)
     cp_params = _load_live_oracle_checkpoint_params()
     chain_ts = _get_chain_timestamp(rpc_url)
     bh_str, _ = _get_latest_blockhash(rpc_url)
-    bh = b58decode(bh_str)
     cp_ix = encode_publish_regime_checkpoint(
-        valid_until_ts=chain_ts + 180,
-        prob_7d_bps=cp_params["prob_7d_bps"],
-        spread_bps=cp_params["spread_bps"],
-        basis_bps=cp_params["basis_bps"],
-        venue_mask=cp_params["venue_mask"],
+        chain_ts + 180, cp_params["prob_7d_bps"], cp_params["spread_bps"], cp_params["basis_bps"], cp_params["venue_mask"]
     )
-    msg_cp = (
-        bytes([1, 0, 3])
-        + encode_compact_u16(5)
-        + dep_pub
-        + pda_bytes
-        + ix_sv_bytes
-        + prog_bytes
-        + cb_bytes
-        + bh
-        + encode_compact_u16(2)
-        + _encode_ix(4, [], prio_ix)
-        + _encode_ix(3, [0, 1, 2], cp_ix)
+    tx_cp = build_legacy_tx(
+        (dep_seed, dep_pub),
+        [
+            (cb_bytes, [], prio_ix),
+            (prog_bytes, [(dep_pub, True, False), (pda_bytes, False, True), (ix_sv_bytes, False, False)], cp_ix),
+        ],
+        b58decode(bh_str),
     )
-    tx_cp = encode_compact_u16(1) + _sign_ed25519(dep_seed, msg_cp) + msg_cp
-    cp_tx_sig = _send_and_confirm(rpc_url, tx_cp, "PublishRegimeCheckpoint")
+    cp_tx_sig = _send_and_confirm(rpc_url, tx_cp, "PublishRegimeCheckpointV2")
     cp_meta = _fetch_tx_meta(rpc_url, cp_tx_sig)
-    print(
-        f"[+] PublishRegimeCheckpoint (0x05) CONFIRMED: {cp_tx_sig} "
-        f"(prob={cp_params['prob_7d_bps']}bps, spread={cp_params['spread_bps']}bps, "
-        f"basis={cp_params['basis_bps']}bps, CU={cp_meta.get('compute_units_consumed')})"
-    )
 
-    # 3. ValidateExecutionIntent (0x06) PASS — Valid $10,000 Pacifica carry intent
+    # 3. ValidateExecutionIntent (0x06 OPEN, 28B) PASS
     chain_ts = _get_chain_timestamp(rpc_url)
     bh_str, _ = _get_latest_blockhash(rpc_url)
-    bh = b58decode(bh_str)
     valid_intent_ix = encode_validate_execution_intent(
-        valid_until_ts=chain_ts + 180,
-        venue_bit=VENUE_PACIFICA,
-        spread_bps=2,
-        basis_bps=-5,
-        drift_bps=10_200,
-        perp_lev_bps=23_300,
-        account_usd=10_000,
+        chain_ts + 180, VENUE_PACIFICA, 2, -5, 10_200, 23_300, 10_000, INTENT_MODE_OPEN
     )
-    msg_val = (
-        bytes([1, 0, 3])
-        + encode_compact_u16(5)
-        + dep_pub
-        + pda_bytes
-        + ix_sv_bytes
-        + prog_bytes
-        + cb_bytes
-        + bh
-        + encode_compact_u16(2)
-        + _encode_ix(4, [], prio_ix)
-        + _encode_ix(3, [0, 1, 2], valid_intent_ix)
+    tx_val = build_legacy_tx(
+        (dep_seed, dep_pub),
+        [
+            (cb_bytes, [], prio_ix),
+            (prog_bytes, [(dep_pub, True, False), (pda_bytes, False, True), (ix_sv_bytes, False, False)], valid_intent_ix),
+        ],
+        b58decode(bh_str),
     )
-    tx_val = encode_compact_u16(1) + _sign_ed25519(dep_seed, msg_val) + msg_val
-    val_tx_sig = _send_and_confirm(rpc_url, tx_val, "ValidateExecutionIntentPass")
+    val_tx_sig = _send_and_confirm(rpc_url, tx_val, "ValidateExecutionIntentV2Pass")
     val_meta = _fetch_tx_meta(rpc_url, val_tx_sig)
-    print(
-        f"[+] ValidateExecutionIntent (0x06) $10,000 Pacifica PASS CONFIRMED: {val_tx_sig} "
-        f"(CU={val_meta.get('compute_units_consumed')})"
-    )
 
-    # Decode live on-chain Guardian PDA state after all confirmed transactions
     pda_post = _rpc(
         rpc_url,
         {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [pda_addr, {"encoding": "base64", "commitment": "confirmed"}]},
     )["result"]["value"]
     decoded_state = decode_guardian_state(base64.b64decode(pda_post["data"][0]))
 
-    # 4 & 5. Live Devnet SVM Security Proofs (Durable Nonce, Dust-Griefing CPI, Timelock, Pause, Guardrails)
-    adv_proofs = run_live_svm_security_proofs(
+    adv_proofs, v2_artifacts = run_live_svm_security_proofs(
         program_id,
         rpc_url=rpc_url,
         dep_seed=dep_seed,
         dep_pub=dep_pub,
         pda_bytes=pda_bytes,
+        pda_addr=pda_addr,
         nonce_keypair_path=nonce_keypair_path,
+        decoded_guardian=decoded_state,
         allow_create_nonce=True,
+        allow_write_lifecycle=True,
     )
 
     return {
@@ -1061,262 +2381,13 @@ def execute_and_verify_onchain(
                     "notional_drift_bps": 10_200,
                     "perp_leverage_bps": 23_300,
                     "account_usd": 10_000,
+                    "intent_mode": INTENT_MODE_OPEN,
                 },
             },
         },
         "decoded_guardian_pda_state": decoded_state,
+        **v2_artifacts,
         "live_svm_security_proofs": adv_proofs,
-    }
-
-
-def run_live_svm_security_proofs(
-    program_id: str,
-    *,
-    rpc_url: str,
-    dep_seed: bytes,
-    dep_pub: bytes,
-    pda_bytes: bytes,
-    nonce_keypair_path: str,
-    allow_create_nonce: bool = True,
-) -> Dict[str, Any]:
-    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-
-    prog_bytes = b58decode(program_id)
-    sys_bytes = b58decode(SYSTEM_PROGRAM_ID)
-    ix_sv_bytes = b58decode(SYSVAR_INSTRUCTIONS_ID)
-    rbh_bytes = b58decode(SYSVAR_RECENT_BLOCKHASHES_ID)
-
-    # 1. Real Durable-Nonce Attack Proof (ix[0]=AdvanceNonceAccount + ix[1]=ValidateExecutionIntent)
-    if allow_create_nonce:
-        nonce_pub, nonce_addr, nonce_blockhash, nonce_create_tx = _ensure_devnet_nonce_account(
-            rpc_url, dep_seed, dep_pub, nonce_keypair_path
-        )
-    else:
-        _, nonce_pub, nonce_addr = _load_keypair_outside_repo(nonce_keypair_path)
-        ninfo = _rpc(
-            rpc_url,
-            {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [nonce_addr, {"encoding": "base64", "commitment": "confirmed"}]},
-        )["result"]["value"]
-        if not ninfo or ninfo.get("owner") != SYSTEM_PROGRAM_ID:
-            raise RuntimeError(f"Durable nonce account {nonce_addr} not found on Devnet for readonly verification")
-        nraw = base64.b64decode(ninfo["data"][0])
-        if len(nraw) != NONCE_ACCOUNT_LEN or nraw[8:40] != dep_pub:
-            raise RuntimeError(f"Durable nonce account {nonce_addr} layout/authority mismatch")
-        nonce_blockhash = b58encode(nraw[40:72])
-        nonce_create_tx = None
-
-    chain_ts = _get_chain_timestamp(rpc_url)
-    durable_intent_ix = encode_validate_execution_intent(
-        valid_until_ts=chain_ts + 180,
-        venue_bit=VENUE_PACIFICA,
-        spread_bps=2,
-        basis_bps=-5,
-        drift_bps=10_200,
-        perp_lev_bps=23_300,
-        account_usd=10_000,
-    )
-    adv_nonce_ix = struct.pack("<I", 4)  # SystemInstruction::AdvanceNonceAccount = 4u32 LE
-    msg_nonce_attack = (
-        bytes([1, 0, 4])
-        + encode_compact_u16(7)
-        + dep_pub
-        + nonce_pub
-        + pda_bytes
-        + rbh_bytes
-        + ix_sv_bytes
-        + sys_bytes
-        + prog_bytes
-        + b58decode(nonce_blockhash)
-        + encode_compact_u16(2)
-        + _encode_ix(5, [1, 3, 0], adv_nonce_ix)
-        + _encode_ix(6, [0, 2, 4], durable_intent_ix)
-    )
-    tx_nonce_attack = encode_compact_u16(1) + _sign_ed25519(dep_seed, msg_nonce_attack) + msg_nonce_attack
-    nonce_sim = _simulate_tx(rpc_url, tx_nonce_attack, sig_verify=True, replace_recent_blockhash=False)
-    expected_nonce_err = {"InstructionError": [1, {"Custom": ERR_DURABLE_NONCE_FORBIDDEN}]}
-    if nonce_sim.get("err") != expected_nonce_err:
-        raise RuntimeError(f"Expected Devnet SVM durable-nonce rejection {expected_nonce_err}, got {nonce_sim}")
-    print(
-        f"[+] LIVE DEVNET SVM PROOF PASSED: Real AdvanceNonceAccount TX rejected with "
-        f"Custom({ERR_DURABLE_NONCE_FORBIDDEN}) (CU={nonce_sim.get('unitsConsumed')})"
-    )
-
-    def _sim_single(label: str, ix_bytes: bytes, expected_code: int, *, sv_override: Optional[bytes] = None) -> Dict[str, Any]:
-        bh_s, _ = _get_latest_blockhash(rpc_url)
-        sv = sv_override if sv_override is not None else ix_sv_bytes
-        msg_s = (
-            bytes([1, 0, 2])
-            + encode_compact_u16(4)
-            + dep_pub
-            + pda_bytes
-            + sv
-            + prog_bytes
-            + b58decode(bh_s)
-            + encode_compact_u16(1)
-            + _encode_ix(3, [0, 1, 2], ix_bytes)
-        )
-        tx_s = encode_compact_u16(1) + _sign_ed25519(dep_seed, msg_s) + msg_s
-        sim = _simulate_tx(rpc_url, tx_s, sig_verify=True, replace_recent_blockhash=False)
-        exp = {"InstructionError": [0, {"Custom": expected_code}]}
-        if sim.get("err") != exp:
-            raise RuntimeError(f"Expected {label} rejection {exp}, got {sim}")
-        print(f"[+] LIVE DEVNET SVM PROOF PASSED: {label} rejected with Custom({expected_code}) (CU={sim.get('unitsConsumed')})")
-        return {
-            "label": label,
-            "expected_error_code": expected_code,
-            "svm_err": sim.get("err"),
-            "units_consumed": sim.get("unitsConsumed"),
-            "logs": sim.get("logs") or [],
-            "rejected_as_expected": True,
-        }
-
-    def _sim_pair(label: str, ix0: bytes, ix1: bytes, expected_err: Any) -> Dict[str, Any]:
-        bh_s, _ = _get_latest_blockhash(rpc_url)
-        msg_s = (
-            bytes([1, 0, 2])
-            + encode_compact_u16(4)
-            + dep_pub
-            + pda_bytes
-            + ix_sv_bytes
-            + prog_bytes
-            + b58decode(bh_s)
-            + encode_compact_u16(2)
-            + _encode_ix(3, [0, 1, 2], ix0)
-            + _encode_ix(3, [0, 1, 2], ix1)
-        )
-        tx_s = encode_compact_u16(1) + _sign_ed25519(dep_seed, msg_s) + msg_s
-        sim = _simulate_tx(rpc_url, tx_s, sig_verify=True, replace_recent_blockhash=False)
-        if sim.get("err") != expected_err:
-            raise RuntimeError(f"Expected {label} result {expected_err}, got {sim}")
-        print(f"[+] LIVE DEVNET SVM PROOF PASSED: {label} -> {sim.get('err')} (CU={sim.get('unitsConsumed')})")
-        exp_code = None
-        if isinstance(expected_err, dict) and "InstructionError" in expected_err:
-            inner = expected_err["InstructionError"][1]
-            if isinstance(inner, dict):
-                exp_code = inner.get("Custom")
-        return {
-            "label": label,
-            "expected_error_code": exp_code,
-            "expected_outcome": "PASS" if expected_err is None else f"Custom({exp_code})",
-            "svm_err": sim.get("err"),
-            "units_consumed": sim.get("unitsConsumed"),
-            "logs": sim.get("logs") or [],
-            "rejected_as_expected": True,
-        }
-
-    # 2. Dust-Griefing Pre-Funded PDA Init Proof (1 lamport -> CPI Transfer + Allocate + Assign -> Initialize)
-    fresh_seed = secrets.token_bytes(32)
-    fresh_pub = Ed25519PrivateKey.from_private_bytes(fresh_seed).public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)
-    fresh_addr = b58encode(fresh_pub)
-    fresh_pda_bytes, fresh_pda_addr, _ = derive_guardian_pda(program_id, fresh_addr)
-    bh_d, _ = _get_latest_blockhash(rpc_url)
-    msg_dust = (
-        bytes([2, 0, 2])
-        + encode_compact_u16(5)
-        + dep_pub
-        + fresh_pub
-        + fresh_pda_bytes
-        + sys_bytes
-        + prog_bytes
-        + b58decode(bh_d)
-        + encode_compact_u16(3)
-        + _encode_ix(3, [0, 1], struct.pack("<IQ", 2, 5_000_000))
-        + _encode_ix(3, [0, 2], struct.pack("<IQ", 2, 1))
-        + _encode_ix(4, [1, 2, 3], bytes([IX_INITIALIZE]))
-    )
-    tx_dust = (
-        encode_compact_u16(2)
-        + _sign_ed25519(dep_seed, msg_dust)
-        + _sign_ed25519(fresh_seed, msg_dust)
-        + msg_dust
-    )
-    dust_sim = _simulate_tx(rpc_url, tx_dust, sig_verify=True, replace_recent_blockhash=False)
-    if dust_sim.get("err") is not None:
-        raise RuntimeError(f"Expected dust-griefing pre-funded PDA init to PASS on Devnet SVM, got {dust_sim}")
-    print(
-        f"[+] LIVE DEVNET SVM PROOF PASSED: Dust-Griefed (1 lamport) PDA CPI Init succeeded "
-        f"(ephemeral PDA={fresh_pda_addr}, CU={dust_sim.get('unitsConsumed')})"
-    )
-
-    chain_ts = _get_chain_timestamp(rpc_url)
-    prop_ix = encode_propose_policy_change(chain_ts + 180, dep_pub)
-    exec_ix = encode_ts_only_ix(IX_EXECUTE_POLICY_CHANGE, chain_ts + 180)
-    cancel_ix = encode_ts_only_ix(IX_CANCEL_POLICY_CHANGE, chain_ts + 180)
-    pause_ix = encode_ts_only_ix(IX_EMERGENCY_PAUSE, chain_ts + 180)
-    ok_intent_ix = encode_validate_execution_intent(chain_ts + 180, VENUE_PACIFICA, 2, -5, 10_200, 23_300, 10_000)
-
-    return {
-        "durable_nonce_advance_nonce_rejection": {
-            "label": "Real Durable-Nonce TX (ix[0]=AdvanceNonceAccount + ix[1]=ValidateExecutionIntent)",
-            "nonce_account": nonce_addr,
-            "nonce_create_tx": nonce_create_tx,
-            "durable_nonce_blockhash": nonce_blockhash,
-            "expected_error_code": ERR_DURABLE_NONCE_FORBIDDEN,
-            "expected_error_name": "ERR_DURABLE_NONCE_FORBIDDEN",
-            "svm_err": nonce_sim.get("err"),
-            "units_consumed": nonce_sim.get("unitsConsumed"),
-            "logs": nonce_sim.get("logs") or [],
-            "rejected_as_expected": True,
-        },
-        "pacifica_1034bps_vacuum_spread_rejection": _sim_single(
-            "2026-02-02 Pacifica 1,034 bps Ask-Book Vacuum Spread",
-            encode_validate_execution_intent(chain_ts + 180, VENUE_PACIFICA, 1034, 0, 10_000, 23_300, 10_000),
-            ERR_SPREAD_EXCEEDS_CAP,
-        ),
-        "legacy_drift_venue_hard_block": _sim_single(
-            "Legacy Drift Protocol Venue Bitmask (1 << 2)",
-            encode_validate_execution_intent(chain_ts + 180, VENUE_LEGACY_DRIFT, 2, 0, 10_000, 23_300, 10_000),
-            ERR_VENUE_HARD_BLOCKED,
-        ),
-        "jupiter_perps_short_trap_hard_block": _sim_single(
-            "Jupiter Perps Short-Borrow Trap Bitmask (1 << 4)",
-            encode_validate_execution_intent(chain_ts + 180, VENUE_JUPITER_PERPS, 2, 0, 10_000, 23_300, 10_000),
-            ERR_VENUE_HARD_BLOCKED,
-        ),
-        "sub_2000_sizing_floor_rejection": _sim_single(
-            "Sub-$2,000 Sizing Floor ($500 Account)",
-            encode_validate_execution_intent(chain_ts + 180, VENUE_PACIFICA, 2, 0, 10_000, 23_300, 500),
-            ERR_ACCOUNT_BELOW_MIN_USD,
-        ),
-        "spoofed_instructions_sysvar_rejection": _sim_single(
-            "Spoofed Instructions Sysvar Account",
-            ok_intent_ix,
-            ERR_INVALID_INSTRUCTIONS_SYSVAR,
-            sv_override=sys_bytes,
-        ),
-        "distant_deadline_replay_window_rejection": _sim_single(
-            "Overly Distant Deadline (valid_until_ts = now + 600s > 300s)",
-            encode_validate_execution_intent(chain_ts + 600, VENUE_PACIFICA, 2, -5, 10_200, 23_300, 10_000),
-            ERR_DEADLINE_OUT_OF_BOUNDS,
-        ),
-        "timelocked_propose_premature_execute_rejection": _sim_pair(
-            "0x01 ProposePolicyChange + 0x02 Premature Execute (48h Timelock)",
-            prop_ix,
-            exec_ix,
-            {"InstructionError": [1, {"Custom": ERR_TIMELOCK_NOT_MATURED}]},
-        ),
-        "emergency_pause_blocks_execution_intent": _sim_pair(
-            "0x04 Freeze-Only EmergencyPause -> Blocks 0x06 ValidateExecutionIntent",
-            pause_ix,
-            ok_intent_ix,
-            {"InstructionError": [1, {"Custom": ERR_GUARDIAN_PAUSED}]},
-        ),
-        "timelocked_propose_and_cancel_pass": _sim_pair(
-            "0x01 ProposePolicyChange -> 0x03 CancelPolicyChange (End-to-End Pass)",
-            prop_ix,
-            cancel_ix,
-            None,
-        ),
-        "dust_griefing_prefunded_pda_init_pass": {
-            "label": "Dust-Griefing Defense (1-Lamport Pre-Funded PDA -> CPI Transfer+Allocate+Assign)",
-            "expected_error_code": None,
-            "expected_outcome": "PASS",
-            "svm_err": None,
-            "units_consumed": dust_sim.get("unitsConsumed"),
-            "logs": dust_sim.get("logs") or [],
-            "rejected_as_expected": True,
-        },
     }
 
 
@@ -1356,12 +2427,12 @@ def merge_prior_devnet_metadata(
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
-    parser = argparse.ArgumentParser(description="Deploy & verify BasisGuardGuardian SBFv3 program on Solana Devnet.")
+    parser = argparse.ArgumentParser(description="Deploy & verify BasisGuard v2 SBFv3 program (20 Devnet SVM proofs).")
     parser.add_argument(
         "--so-path",
         type=str,
-        default=os.path.join(REPO_ROOT, "artifacts", "basisguard_guardian.so"),
-        help="Path to compiled basisguard_guardian.so SBFv3 ELF binary.",
+        default=os.path.join(REPO_ROOT, "artifacts", "deploy", "basisguard_guardian.so"),
+        help="Path to compiled BasisGuard v2 basisguard_guardian.so SBFv3 ELF binary.",
     )
     parser.add_argument(
         "--payer-keypair",
@@ -1372,20 +2443,20 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--program-keypair",
         type=str,
-        default="~/.config/solana/basisguard-guardian-program.json",
-        help="Path to BasisGuardGuardian program keypair (strictly outside repository).",
+        default="~/.config/solana/basisguard-guardian-v2-program.json",
+        help="Path to BasisGuard v2 program keypair (leaves v1 CWnx1... untouched).",
     )
     parser.add_argument(
         "--buffer-keypair",
         type=str,
-        default="~/.config/solana/basisguard-guardian-buffer.json",
-        help="Path to resumable loader buffer keypair (strictly outside repository).",
+        default="~/.config/solana/basisguard-guardian-v2-buffer.json",
+        help="Path to resumable loader v2 buffer keypair (strictly outside repository).",
     )
     parser.add_argument(
         "--nonce-keypair",
         type=str,
         default="~/.config/solana/basisguard-guardian-nonce.json",
-        help="Path to Devnet durable-nonce test account keypair (strictly outside repository).",
+        help="Path to live Devnet durable-nonce test account keypair (reuses 5suDy8...).",
     )
     parser.add_argument("--program-id", type=str, default=None, help="Explicit Devnet Program ID (for --verify-readonly).")
     parser.add_argument("--rpc-url", type=str, default=DEFAULT_DEVNET_RPC)
@@ -1395,13 +2466,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         default=os.path.join(REPO_ROOT, "data", "devnet_verification.json"),
         help="Output path for Devnet verification report JSON.",
     )
-    parser.add_argument("--skip-deploy", action="store_true", help="Skip binary upload and run write+sim verification against deployed program.")
+    parser.add_argument("--skip-deploy", action="store_true", help="Skip binary upload and run live v2 verification against deployed program.")
     parser.add_argument(
         "--verify-readonly",
         action="store_true",
-        help="Zero-SOL read-only Devnet verification (ELF SHA-256, PDA state, and simulateTransaction security proofs without mutating on-chain state).",
+        help="Zero-SOL read-only Devnet verification (ELF SHA-256, PDA state, and simulateTransaction proofs).",
+    )
+    parser.add_argument(
+        "--dry-run-abi-check",
+        action="store_true",
+        help="100% offline zero-SOL check of all 21 v2 instruction payloads, 5 PDAs, 5 binary decoders & 20 proof specs.",
     )
     args = parser.parse_args(argv)
+
+    if args.dry_run_abi_check:
+        res = run_dry_run_abi_check()
+        print(json.dumps(res, indent=2))
+        return 0
 
     existing_report: Optional[Dict[str, Any]] = None
     if os.path.exists(args.out):
@@ -1419,11 +2500,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             else:
                 _, _, prog_addr = _load_keypair_outside_repo(args.program_keypair)
         elf_check = verify_onchain_elf(args.rpc_url, prog_addr, so_path=args.so_path if os.path.exists(args.so_path) else None)
-        print(
-            f"[+] On-chain ProgramData {elf_check['programdata_pda']} verified: "
-            f"{elf_check['onchain_elf_bytes']}B ELF, SHA-256={elf_check['onchain_elf_sha256']}"
-        )
-
         payer_abs = os.path.abspath(os.path.expanduser(args.payer_keypair))
         has_payer = os.path.exists(payer_abs)
         if has_payer:
@@ -1441,9 +2517,15 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [pda_addr, {"encoding": "base64", "commitment": "confirmed"}]},
         )["result"]["value"]
         if not pda_info or pda_info.get("owner") != prog_addr:
+            # Fallback check for v1 PDA when verifying legacy CWnx1...
+            pda_bytes, pda_addr, bump = derive_guardian_pda(prog_addr, dep_addr, seed=GUARDIAN_V1_SEED)
+            pda_info = _rpc(
+                args.rpc_url,
+                {"jsonrpc": "2.0", "id": 1, "method": "getAccountInfo", "params": [pda_addr, {"encoding": "base64", "commitment": "confirmed"}]},
+            )["result"]["value"]
+        if not pda_info or pda_info.get("owner") != prog_addr:
             raise RuntimeError(f"Guardian PDA {pda_addr} is not initialized under {prog_addr}")
-        decoded_state = decode_guardian_state(base64.b64decode(pda_info["data"][0]))
-        print(f"[+] Guardian PDA {pda_addr} (bump={bump}) live state decoded: intents={decoded_state['validated_intents']}, paused={decoded_state['paused']}")
+        decoded_state = decode_guardian_state(base64.b64decode(pda_info["data"][0]), allow_v1=True)
 
         deployment = {
             "program_id": prog_addr,
@@ -1456,15 +2538,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             "already_deployed": True,
         }
 
-        if has_payer:
-            adv_proofs = run_live_svm_security_proofs(
+        if has_payer and decoded_state.get("version") == STATE_VERSION:
+            adv_proofs, _ = run_live_svm_security_proofs(
                 prog_addr,
                 rpc_url=args.rpc_url,
                 dep_seed=dep_seed,
                 dep_pub=dep_pub,
                 pda_bytes=pda_bytes,
+                pda_addr=pda_addr,
                 nonce_keypair_path=args.nonce_keypair,
+                decoded_guardian=decoded_state,
                 allow_create_nonce=False,
+                allow_write_lifecycle=False,
             )
             verification = {
                 "cluster": "devnet",
@@ -1477,7 +2562,6 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "live_svm_security_proofs": adv_proofs,
             }
         else:
-            print("[i] No local authority keypair present; completed public read-only ELF + PDA verification (0 SOL).")
             print(json.dumps({"readonly_public_check": elf_check, "guardian_pda": pda_addr, "decoded_state": decoded_state, "all_checks_passed": True}, indent=2))
             return 0
     elif args.skip_deploy:
@@ -1522,7 +2606,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     deployment, verification = merge_prior_devnet_metadata(existing_report, prog_id, deployment, verification)
 
     report = {
-        "schema": "basisguard-solana/devnet-verification/v1",
+        "schema": "basisguard-solana/devnet-verification/v2",
         "verified_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "mainnet_spend_usd": 0,
         "cluster": "solana-devnet",
@@ -1531,6 +2615,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "programdata_pda": deployment["programdata_pda"],
         "guardian_pda": verification["guardian_pda"],
         "guardian_pda_explorer_url": f"https://explorer.solana.com/address/{verification['guardian_pda']}?cluster=devnet",
+        "vault_pda": verification.get("vault_pda"),
+        "vault_pda_explorer_url": verification.get("vault_pda_explorer_url"),
+        "market_pda": verification.get("market_pda"),
+        "market_pda_explorer_url": verification.get("market_pda_explorer_url"),
         "deployment": deployment,
         "verification": verification,
         "all_checks_passed": True,
@@ -1544,7 +2632,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     with open(tmp_path, "w", encoding="utf-8") as f:
         f.write(text)
     os.replace(tmp_path, args.out)
-    print(f"[+] Wrote verified Devnet report to {os.path.relpath(args.out, REPO_ROOT)}")
+    print(f"[+] Wrote verified Devnet v2 report to {os.path.relpath(args.out, REPO_ROOT)}")
     return 0
 
 

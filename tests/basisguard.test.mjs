@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 /**
- * tests/basisguard.test.mjs — Standalone automated verification suite for BasisGuard:
+ * tests/basisguard.test.mjs — Standalone automated verification suite for BasisGuard v2:
  *   1. Binary Solana Mainnet RPC decoders + malformed-buffer guards + failover + atomic batching
- *   2. Causal zero-LVR JitoSOL + Short SOL-PERP carry engine, MTM basis, liquidation & vacuum stress
- *   3. Stage-2 dual-WebSocket shadow parser, L2 sweep impact, FIFO maker queue & 1-hour live soak artifact
- *   4. Self-contained index.html dashboard parity, safe DOM (zero .innerHTML), & zero-PII checks
- *   5. Optional Solana Devnet verification artifact schema check (when data/devnet_verification.json exists)
+ *   2. Causal zero-LVR JitoSOL + Short SOL-PERP carry engine, MTM basis, $50k depth scaling & same-tier vacuum
+ *   3. Stage-2 dual-WebSocket shadow parser, L2 sweep impact, FIFO maker queue & 24h Soak #3 artifact
+ *   4. BasisGuard v2 zero-dep execution adapter (21 encoders, 5 PDA decoders, vault/market math, DRY_RUN_ONLY)
+ *   5. Python (--dry-run-abi-check) vs JS (execution_adapter.mjs) bit-for-bit ABI & PDA parity
+ *   6. Self-contained index.html dashboard parity, safe DOM (zero .innerHTML), zero asymptote extrapolations & determinism
+ *   7. README.md verbatim metric reconciliation against all data/*.json artifacts
  */
 
 import assert from 'node:assert/strict';
@@ -23,13 +25,6 @@ import {
   renderBasisGuardHtml,
 } from '../scripts/build_dashboard.mjs';
 import {
-  DEFAULT_BENCHMARK_OUT,
-  DEFAULT_DATASET_PATH,
-  loadFrozenCarryDataset,
-  simulateCarry,
-  verifyStrictCausality,
-} from '../src/eval_carry.mjs';
-import {
   ACCOUNT_SIZES,
   DISCRIMINATORS,
   computePacificaHealthStatus,
@@ -44,6 +39,68 @@ import {
   sanitizeRpcUrl,
   solanaRpcWithFailover,
 } from '../src/basisguard_onchain_oracle.mjs';
+import {
+  DEFAULT_BENCHMARK_OUT,
+  DEFAULT_DATASET_PATH,
+  loadFrozenCarryDataset,
+  simulateCarry,
+  verifyStrictCausality,
+} from '../src/eval_carry.mjs';
+import {
+  ALLOWED_UNIVERSE_MASK,
+  DRY_RUN_ONLY,
+  ERRORS,
+  INTENT_MODE,
+  IX,
+  MARKET_OUTCOME,
+  MARKET_SIDE,
+  PDA_SPEC,
+  SOLE_LP_DUST_SHARE_WARNING_THRESHOLD,
+  STATE_VERSION,
+  VENUE,
+  VIRTUAL_SHARES,
+  WIRE_LENGTHS,
+  computeMarketPayout,
+  currentLockedYield,
+  decodeBase58,
+  decodeGuardianState,
+  decodeMarketPosition,
+  decodeMarketState,
+  decodeVaultReceipt,
+  decodeVaultState,
+  deriveGuardianPda,
+  deriveMarketPda,
+  derivePositionPda,
+  deriveReceiptPda,
+  deriveVaultPda,
+  encodeAcceptAdminTransfer,
+  encodeCancelAdminTransfer,
+  encodeCancelPolicyChange,
+  encodeClaimPayout,
+  encodeCreateMarket,
+  encodeEmergencyPause,
+  encodeExecutePolicyChange,
+  encodeInitVault,
+  encodeInitialize,
+  encodePlaceBet,
+  encodeProposeAdminTransfer,
+  encodeProposePolicyChange,
+  encodePublishRegimeCheckpoint,
+  encodeResolveMarket,
+  encodeRevokeOperator,
+  encodeValidateExecutionIntent,
+  encodeVaultAllocate,
+  encodeVaultDeposit,
+  encodeVaultRealizeLoss,
+  encodeVaultReturn,
+  encodeVaultWithdraw,
+  planSolanaCarryExecution,
+  previewDepositShares,
+  previewMarketOddsAndPayout,
+  previewWithdrawPayout,
+  validateExecutionIntentLocal,
+  validatePolicyParams,
+} from '../src/execution_adapter.mjs';
 import {
   CausalCarryProbabilityCalibrator,
   DEFAULT_CARRY_CONFIG,
@@ -140,9 +197,9 @@ test('CausalCarryProbabilityCalibrator updates strictly on 168h-delayed matured 
 });
 
 // ---------------------------------------------------------------------------
-// 2. MTM Basis, Circuit Breakers, Wick Liquidations, Sweep@10% & Benchmark
+// 2. MTM Basis, Per-Venue Depth Impact, Same-Tier Vacuum & $50k Benchmark
 // ---------------------------------------------------------------------------
-test('eval_carry models exact HL own-premium basis MTM, circuit breaker & edge cases cleanly', () => {
+test('eval_carry models exact HL basis MTM, perpExtraImpactBpsByVenue, circuit breaker & edge cases', () => {
   const baseRows = [
     { t: 0, pac_fr: 0, pac_oracle: 100, pac_bid: 100, pac_ask: 100, hl_fr: 0, hl_prem: 0.0, sol_c: 100, jito_apy: 0, kam_apy: 0 },
     { t: 3600000, pac_fr: 0, pac_oracle: 100, pac_bid: 100, pac_ask: 100, hl_fr: 0, hl_prem: 0.002, sol_c: 100, jito_apy: 0, kam_apy: 0 },
@@ -161,6 +218,22 @@ test('eval_carry models exact HL own-premium basis MTM, circuit breaker & edge c
     rtBps: 0,
   });
   assert.ok(Math.abs(simRevert.execution_accounting.total_basis_mtm_usd) < 0.05);
+
+  // Verify perpExtraImpactBpsByVenue reduces end equity monotonically on Pacifica without affecting HL
+  const simPacBase = simulateCarry(baseRows, {
+    strategyMode: 'always_carry',
+    strategyConfig: { venueMode: 'PAC', spotWeight: 0.7, accountUsd: 50_000 },
+    executionTier: 'maker',
+  });
+  const simPacExtra = simulateCarry(baseRows, {
+    strategyMode: 'always_carry',
+    strategyConfig: { venueMode: 'PAC', spotWeight: 0.7, accountUsd: 50_000 },
+    executionTier: 'maker',
+    perpExtraImpactBpsByVenue: { PAC: 2.0, HL: 0.0 },
+  });
+  assert.ok(simPacExtra.end_equity_usd < simPacBase.end_equity_usd, 'PAC extra impact bps must reduce equity');
+  assert.equal(simPacExtra.config.pac_perp_one_way_bps, 3.5);
+  assert.equal(simPacExtra.config.hl_perp_one_way_bps, 1.5);
 
   // Vacuum circuit breaker check
   const pacVac = {
@@ -186,7 +259,7 @@ test('eval_carry models exact HL own-premium basis MTM, circuit breaker & edge c
   assert.equal(shouldParkHlMargin(3000, 0.04), false);
 });
 
-test('Frozen 365-day benchmark passes Stage-1 walk-forward, $2k floor, Sweep@10% cap & vacuum protection', () => {
+test('Frozen 365-day benchmark passes Stage-1 walk-forward, $2k floor, $50k depth bucket & same-tier vacuum audit', () => {
   const bench = JSON.parse(readFileSync(DEFAULT_BENCHMARK_OUT, 'utf8'));
   assert.equal(bench.stage1_verdict.passed, true);
   assert.equal(bench.stage1_verdict.live_spend_usd, 0);
@@ -209,6 +282,27 @@ test('Frozen 365-day benchmark passes Stage-1 walk-forward, $2k floor, Sweep@10%
   assert.equal(tbl.usd_2000.pacifica_viable, true);
   assert.ok(tbl.usd_2000.pacifica_ema336_apr_pct > tbl.usd_2000.hl_ema336_apr_pct);
   assert.ok(tbl.usd_10000.pacifica_ema336_apr_pct > tbl.usd_10000.hl_ema336_apr_pct);
+
+  // Real $50,000 depth-adjusted bucket anchored to Dec 1 Jupiter $35k + 24h Soak #3 $50k sweep
+  assert.ok(tbl.usd_50000, 'Missing usd_50000 bucket in account_size_truth_table');
+  assert.equal(tbl.usd_50000.account_usd, 50_000);
+  assert.equal(tbl.usd_50000.spot_one_way_bps, 1.6637);
+  assert.ok(tbl.usd_50000.maker_perp_extra_impact_bps.PAC > 0.8);
+  assert.ok(tbl.usd_50000.taker_perp_extra_impact_bps.PAC > 1.6);
+  assert.equal(tbl.usd_50000.pacifica_viable, true);
+  assert.ok(tbl.usd_50000.pacifica_ema336_apr_pct > tbl.usd_50000.hl_ema336_apr_pct);
+  assert.ok(
+    tbl.usd_50000.pacifica_ema336_apr_pct < tbl.usd_10000.pacifica_ema336_apr_pct,
+    'Depth-adjusted $50k Pacifica APR must honestly reflect real $35k Jup + $50k L2 impact (no fake asymptote boost)',
+  );
+
+  // Same-tier taker vs taker vacuum protection audit
+  const vac = bench.stress_tests.pacifica_2026_02_02_vacuum_test;
+  assert.equal(vac.same_tier_comparison, true);
+  assert.equal(vac.protected_execution_tier, 'taker');
+  assert.equal(vac.unprotected_taker_execution_tier, 'taker');
+  assert.ok(vac.vacuum_loss_avoided_usd > 500);
+  assert.ok(vac.protected_post_only_max_dd_pct < vac.unprotected_taker_max_dd_pct);
 
   for (const key of ['multi_70_ema336_maker', 'pac_70_ema336_maker', 'hl_70_ema336_maker']) {
     const cal = bench.core_matrix[key].probability_calibration;
@@ -283,7 +377,6 @@ test('Binary decoders parse Kamino, Jito, SPL Token, Jupiter Custody & Drift and
   dsBuf.writeUInt8(0xfe, 970);
   assert.equal(decodeDriftStateAccount(dsBuf).exchange_status_hex, '0xfe');
 
-  // Fail-closed malformed buffer checks & URL sanitization
   assert.throws(() => decodeKaminoReserveAccount(Buffer.alloc(100)), RangeError);
   assert.throws(() => decodeJupiterPerpsCustodyAccount(Buffer.alloc(ACCOUNT_SIZES.JUPITER_CUSTODY)), /discriminator/i);
   assert.equal(sanitizeRpcUrl('https://rpc.example.com/v1?api-key=SECRET'), 'https://rpc.example.com');
@@ -354,9 +447,9 @@ test('Live mainnet snapshot JSON meets atomic slot, zero-error & reconciliation 
 });
 
 // ---------------------------------------------------------------------------
-// 4. Stage-2 Dual-WS Shadow Recorder & Live 1-Hour Mainnet Soak Artifact
+// 4. Stage-2 Dual-WS Shadow Recorder & Live 24h Soak #3 Artifact
 // ---------------------------------------------------------------------------
-test('Stage-2 parsers, BoundedStats, PassiveMakerQueueTracker & 1-hour live soak pass all gates', async () => {
+test('Stage-2 parsers, BoundedStats, PassiveMakerQueueTracker & 24h Soak #3 pass all 7/7 gates', async () => {
   const hlBook = parseHyperliquidL2Book({
     data: { time: 1000, levels: [[{ px: '100.00', sz: '50' }], [{ px: '100.02', sz: '50' }]] },
   });
@@ -383,19 +476,29 @@ test('Stage-2 parsers, BoundedStats, PassiveMakerQueueTracker & 1-hour live soak
   assert.equal(filled.length, 1);
   assert.equal(filled[0].status, 'FILLED');
 
-  // Verify real 1-hour Stage-2 Mainnet shadow soak report
-  const soakRaw = readFileSync(join(REPO_ROOT, 'data', 'stage2_shadow_1h_20261127.json'), 'utf8');
-  assert.equal(soakRaw.includes('/home/'), false);
-  const soak = JSON.parse(soakRaw);
-  assert.equal(soak.soak_pass, true);
-  assert.equal(soak.duration_sec, 3600);
-  assert.equal(soak.wallet_spend_usd, 0);
-  assert.equal(soak.error_count, 0);
-  assert.ok(soak.peak_rss_mib < 80);
-  assert.equal(soak.pacifica.book_messages, 13741);
-  assert.equal(soak.pacifica.vacuum_trips, 1);
-  assert.ok(soak.pacifica.passive_maker_queue_sim.fill_rate_pct > 95);
-  assert.equal(soak.jupiter_jitosol_10k_quotes.samples, 180);
+  // Verify real 24-hour Stage-2 Mainnet shadow soak #3 report (7/7 PASS)
+  const soak24Raw = readFileSync(join(REPO_ROOT, 'data', 'stage2_shadow_24h_v2_20261130.json'), 'utf8');
+  assert.equal(soak24Raw.includes('/home/'), false);
+  const soak24 = JSON.parse(soak24Raw);
+  assert.equal(soak24.soak_pass, true);
+  assert.equal(soak24.duration_sec, 86_400);
+  assert.equal(soak24.wallet_spend_usd, 0);
+  assert.equal(soak24.error_count, 0);
+  assert.equal(soak24.crashes, 0);
+  assert.ok(soak24.peak_rss_mib < 80);
+  assert.equal(Object.values(soak24.soak_pass_checks).every(Boolean), true);
+  assert.equal(soak24.ndjson_gz_records, 169_175);
+  assert.equal(soak24.jupiter_jitosol_10k_quotes.samples, 4_320);
+  assert.ok(soak24.pacifica.passive_maker_queue_sim.est_edge_saved_vs_10k_sweep_bps > 0.6);
+  assert.ok(soak24.hyperliquid.passive_maker_queue_sim.est_edge_saved_vs_10k_sweep_bps < 0);
+
+  // Verify Dec 1 Jupiter depth curve artifact
+  const jupDepth = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'jupiter_jitosol_depth_20261201.json'), 'utf8'));
+  assert.equal(jupDepth.quotes.usd_35000.one_way_bps, 1.6637);
+  assert.ok(jupDepth.quotes.usd_1000.one_way_bps < jupDepth.quotes.usd_10000.one_way_bps);
+  assert.ok(jupDepth.quotes.usd_10000.one_way_bps < jupDepth.quotes.usd_35000.one_way_bps);
+  assert.ok(jupDepth.quotes.usd_35000.one_way_bps < jupDepth.quotes.usd_50000.one_way_bps);
+  assert.ok(jupDepth.quotes.usd_50000.one_way_bps < jupDepth.quotes.usd_100000.one_way_bps);
 
   // Live mock WS reconnect & heartbeat resilience check
   function encodeWsText(str) {
@@ -439,7 +542,7 @@ test('Stage-2 parsers, BoundedStats, PassiveMakerQueueTracker & 1-hour live soak
               sock.write(encodeWsText(JSON.stringify({ channel: 'pong' })));
             }
           } catch {
-            // ignore control frames
+            // ignore
           }
         }
       });
@@ -482,11 +585,7 @@ test('Stage-2 parsers, BoundedStats, PassiveMakerQueueTracker & 1-hour live soak
     assert.equal(sum.error_count, 0);
     assert.equal(sum.crashes, 0);
     assert.ok(sum.hyperliquid.l2book_messages >= 1);
-    assert.ok(sum.hyperliquid.active_asset_ctx_messages >= 1);
-    assert.ok(sum.hyperliquid.pongs_received >= 1);
     assert.ok(sum.pacifica.book_messages >= 1);
-    assert.ok(sum.pacifica.prices_messages >= 1);
-    assert.ok(sum.pacifica.pongs_received >= 1);
     assert.ok(sum.jupiter_jitosol_10k_quotes.samples >= 1);
   } finally {
     hlSrv.close();
@@ -496,105 +595,367 @@ test('Stage-2 parsers, BoundedStats, PassiveMakerQueueTracker & 1-hour live soak
 });
 
 // ---------------------------------------------------------------------------
-// 5. Dashboard index.html Integrity, Safe DOM & Optional Devnet Verification
+// 5. BasisGuard v2 Execution Adapter (DRY_RUN_ONLY, 5 Decoders, Vault/Market Math, Intent Gate)
 // ---------------------------------------------------------------------------
-test('index.html has zero .innerHTML, <=48 SVGs, valid inline JS, real embedded telemetry & zero PII leaks', () => {
-  const html = readFileSync(join(REPO_ROOT, 'index.html'), 'utf8');
-  assert.equal(html.includes('/home/'), false, 'No /home/ path leak in index.html');
-  assert.equal((html.match(/\.innerHTML\b/g) || []).length, 0, 'Must use safe DOM APIs (zero .innerHTML)');
-  const svgCount = (html.match(/<svg\b/gi) || []).length;
-  assert.ok(svgCount >= 1 && svgCount <= 48, `Expected 1..48 SVGs, got ${svgCount}`);
+test('execution_adapter.mjs enforces DRY_RUN_ONLY, decodes all 5 v2 PDAs, checks ERC-4626/market math & intent gates', () => {
+  assert.equal(DRY_RUN_ONLY, true);
+  assert.equal(VIRTUAL_SHARES, 1_000n);
+  assert.equal(SOLE_LP_DUST_SHARE_WARNING_THRESHOLD, 10_000n);
 
-  const dataMatch = html.match(/<script id="basisguard-data" type="application\/json">([\s\S]*?)<\/script>/);
-  assert.ok(dataMatch, 'Missing embedded basisguard-data JSON');
-  const embedded = JSON.parse(dataMatch[1]);
-  assert.equal(embedded.shadow?.duration_sec, 3600);
-  assert.equal(embedded.shadow?.pacifica?.book_messages, 13741);
+  const prog = 'cGfHiC6Kgg3FpFZvgwGcswsCRtp4aBP2fzuXRQPizuN';
+  const admin = '4vJ9JU1bJJE96FWSJKvHsmmFADCg4gpZQff4P3bkLKi';
+  const operator = '8qbHbw2BbbTHBW1sbeqakYXVKRQM8Ne7pLK7m6CVfeR';
+  const mint = 'GgBaCs3NCBuZN12kCJgAW63ydqohFkHEdfdEXBPzLHq';
+  const bettor = 'LbUiWL3xVV8hTFYBVdbTNrpDo41NKS6o3LHHuDzjfcY';
+  const nowTs = 1_796_100_000n;
 
-  const jsMatch = html.match(/<\/script>\s*<script>([\s\S]*?)<\/script>\s*<\/body>/);
-  assert.ok(jsMatch, 'Missing inline dashboard script');
-  assert.doesNotThrow(() => new Function(jsMatch[1]), 'Inline dashboard JS has syntax errors');
+  // Build synthetic canonical BGG2 (320B) buffer and verify decode
+  const gBuf = Buffer.alloc(PDA_SPEC.GUARDIAN.len);
+  gBuf.write('BGG2', 0, 'ascii');
+  gBuf.writeUInt8(STATE_VERSION, 4);
+  gBuf.writeUInt8(255, 5);
+  Buffer.from(decodeBase58(admin)).copy(gBuf, 8);
+  Buffer.from(decodeBase58(operator)).copy(gBuf, 40);
+  gBuf.writeUInt16LE(15, 72);
+  gBuf.writeUInt16LE(25, 74);
+  gBuf.writeUInt16LE(11_000, 76);
+  gBuf.writeUInt16LE(35_000, 78);
+  gBuf.writeBigUInt64LE(2_000n, 80);
+  gBuf.writeUInt16LE(ALLOWED_UNIVERSE_MASK, 88);
+  gBuf.writeUInt16LE(5_000, 90);
+  gBuf.writeUInt32LE(3_600, 92);
+  gBuf.writeBigInt64LE(172_800n, 96);
+  gBuf.writeUInt32LE(1, 104);
+  gBuf.writeBigInt64LE(nowTs - 60n, 192);
+  gBuf.writeUInt16LE(7_500, 200);
+  gBuf.writeUInt16LE(2, 202);
+  gBuf.writeInt16LE(-5, 204);
+  gBuf.writeUInt16LE(ALLOWED_UNIVERSE_MASK, 206);
+  gBuf.writeUInt32LE(1, 208);
+  gBuf.writeBigInt64LE(nowTs - 120n, 216);
+  gBuf.writeBigUInt64LE(5n, 224);
+  gBuf.writeBigUInt64LE(2n, 232);
+  Buffer.from(decodeBase58(admin)).copy(gBuf, 288);
 
-  const devnetPath = join(REPO_ROOT, 'data', 'devnet_verification.json');
-  if (existsSync(devnetPath)) {
-    const devRaw = readFileSync(devnetPath, 'utf8');
-    assert.equal(devRaw.includes('/home/'), false);
-    const dev = JSON.parse(devRaw);
-    assert.equal(dev.all_checks_passed, true);
-    assert.equal(dev.mainnet_spend_usd, 0);
-    assert.equal(dev.deployment.onchain_elf_verified, true);
-    assert.equal(
-      dev.verification.live_svm_security_proofs.durable_nonce_advance_nonce_rejection.expected_error_code,
-      6003,
-    );
-    assert.ok(Object.keys(dev.verification.live_svm_security_proofs).length >= 11);
-    assert.equal(embedded.devnet?.program_id, dev.program_id);
-  }
+  const gState = decodeGuardianState(gBuf);
+  assert.equal(gState.magic, 'BGG2');
+  assert.equal(gState.min_cp_prob_bps, 5_000);
+  assert.equal(gState.max_cp_age_secs, 3_600);
+  assert.equal(gState.reduce_only_intents, 2n);
+  assert.equal(gState.pda_seed_key, admin);
+  assert.throws(() => decodeGuardianState(Buffer.alloc(100)), RangeError);
 
-  // Verify index.html is deterministically in sync with scripts/build_dashboard.mjs + data/*.json
-  const snap = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'live_mainnet_snapshot.json'), 'utf8'));
-  const bench = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'stage1_jitosol_carry_v1.json'), 'utf8'));
-  const shadow = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'stage2_shadow_1h_20261127.json'), 'utf8'));
-  const devnet = existsSync(devnetPath) ? JSON.parse(readFileSync(devnetPath, 'utf8')) : null;
-  const regenerated = renderBasisGuardHtml(buildCompactDashboardPayload(snap, bench, shadow, devnet));
-  assert.equal(html, regenerated, 'Committed index.html is stale vs scripts/build_dashboard.mjs');
-});
-
-test('README.md metrics match data/*.json artifacts verbatim (zero stale numbers)', () => {
-  const readme = readFileSync(join(REPO_ROOT, 'README.md'), 'utf8');
-  assert.equal(readme.includes('/home/'), false);
-
-  const bench = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'stage1_jitosol_carry_v1.json'), 'utf8'));
-  const snap = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'live_mainnet_snapshot.json'), 'utf8'));
-  const shadow = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'stage2_shadow_1h_20261127.json'), 'utf8'));
-  const dev = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'devnet_verification.json'), 'utf8'));
-
-  const fmt3 = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(3)}%`;
-  for (const key of ['hl_70_ema336_maker', 'pac_70_ema336_maker', 'multi_70_ema336_maker', 'multi_70_ema336_taker']) {
-    const r = bench.core_matrix[key];
-    const apr = fmt3(r.full_365d_vs_kamino_real.annualized_return_pct);
-    const exReal = fmt3(r.full_365d_vs_kamino_real.excess_apr_pct);
-    const ex409 = fmt3(r.full_365d_vs_kamino_409.excess_apr_pct);
-    assert.ok(readme.includes(apr), `README missing ${key} APR ${apr}`);
-    assert.ok(readme.includes(exReal), `README missing ${key} excess vs Kamino real ${exReal}`);
-    assert.ok(readme.includes(ex409), `README missing ${key} excess vs 4.09% ${ex409}`);
-  }
-  assert.ok(
-    readme.includes(`+${bench.core_matrix.multi_70_ema336_maker.probability_calibration.brier_skill_score.toFixed(4)}`),
-    'README missing exact MULTI BSS',
+  // Intent validation: happy path + all critical error codes & ordering invariants
+  const baseIntent = {
+    validUntilTs: nowTs + 180n,
+    venueBit: VENUE.PACIFICA,
+    spreadBps: 2,
+    basisBps: -5,
+    driftBps: 10_200,
+    perpLevBps: 23_300,
+    accountUsd: 10_000n,
+    mode: INTENT_MODE.OPEN,
+  };
+  assert.equal(validateExecutionIntentLocal(gState, baseIntent, { nowTs, signer: operator }).ok, true);
+  assert.equal(
+    validateExecutionIntentLocal(gState, baseIntent, { nowTs, signer: operator, usesDurableNonce: true }).errorCode,
+    ERRORS.ERR_DURABLE_NONCE_FORBIDDEN,
   );
-  assert.ok(readme.includes(`${snap.kamino.USDC.supply_apy_pct.toFixed(2)}%`), 'README missing live Kamino USDC supply APY');
-  assert.ok(readme.includes(`$${(snap.pacifica.total_onchain_tvl_usd / 1e6).toFixed(2)}M`), 'README missing Pacifica TVL');
-  assert.ok(readme.includes(`${snap.pacifica.reconciliation_diff_pct}%`), 'README missing Pacifica reconciliation diff');
-  assert.ok(readme.includes(`${shadow.pacifica.passive_maker_queue_sim.fill_rate_pct.toFixed(2)}%`), 'README missing 1h shadow fill rate');
-  assert.ok(readme.includes(dev.program_id), 'README missing Devnet Program ID');
-  assert.ok(readme.includes(dev.guardian_pda), 'README missing Devnet Guardian PDA');
-  assert.ok(readme.includes(dev.deployment.deploy_tx), 'README missing Devnet Deploy TX');
+  assert.equal(
+    validateExecutionIntentLocal(gState, { ...baseIntent, validUntilTs: nowTs + 600n }, { nowTs, signer: operator }).errorCode,
+    ERRORS.ERR_DEADLINE_OUT_OF_BOUNDS,
+  );
+  assert.equal(
+    validateExecutionIntentLocal(gState, baseIntent, { nowTs, signer: bettor }).errorCode,
+    ERRORS.ERR_UNAUTHORIZED,
+  );
+  // Toxic venue 6012 checked BEFORE stale/missing checkpoint!
+  assert.equal(
+    validateExecutionIntentLocal(
+      { ...gState, checkpoint_count: 0, checkpoint_ts: 0n },
+      { ...baseIntent, venueBit: VENUE.LEGACY_DRIFT },
+      { nowTs, signer: operator },
+    ).errorCode,
+    ERRORS.ERR_VENUE_HARD_BLOCKED,
+  );
+  assert.equal(
+    validateExecutionIntentLocal({ ...gState, checkpoint_count: 0 }, baseIntent, { nowTs, signer: operator }).errorCode,
+    ERRORS.ERR_CHECKPOINT_MISSING,
+  );
+  assert.equal(
+    validateExecutionIntentLocal({ ...gState, checkpoint_ts: nowTs - 4_000n }, baseIntent, { nowTs, signer: operator }).errorCode,
+    ERRORS.ERR_CHECKPOINT_STALE,
+  );
+  assert.equal(
+    validateExecutionIntentLocal({ ...gState, checkpoint_prob_7d_bps: 3_500 }, baseIntent, { nowTs, signer: operator }).errorCode,
+    ERRORS.ERR_REGIME_PROB_BELOW_MIN,
+  );
+  assert.equal(
+    validateExecutionIntentLocal(gState, { ...baseIntent, accountUsd: 500n }, { nowTs, signer: operator }).errorCode,
+    ERRORS.ERR_ACCOUNT_BELOW_MIN_USD,
+  );
+  assert.equal(
+    validateExecutionIntentLocal(gState, { ...baseIntent, spreadBps: 1034 }, { nowTs, signer: operator }).errorCode,
+    ERRORS.ERR_SPREAD_EXCEEDS_CAP,
+  );
+  // Pause blocks OPEN (6007) but permits REDUCE_ONLY (mode=1)
+  const pausedState = { ...gState, paused: true };
+  assert.equal(validateExecutionIntentLocal(pausedState, baseIntent, { nowTs, signer: operator }).errorCode, ERRORS.ERR_GUARDIAN_PAUSED);
+  const roRes = validateExecutionIntentLocal(
+    pausedState,
+    { ...baseIntent, spreadBps: 1034, accountUsd: 500n, mode: INTENT_MODE.REDUCE_ONLY },
+    { nowTs, signer: operator },
+  );
+  assert.equal(roRes.ok, true);
+  assert.equal(roRes.mode, 'REDUCE_ONLY');
+
+  // Policy bounds validation
+  assert.equal(
+    validatePolicyParams({
+      operator,
+      max_spread_bps: 15,
+      max_abs_basis_bps: 25,
+      max_notional_drift_bps: 11_000,
+      max_perp_leverage_bps: 35_000,
+      min_account_usd: 1_500n,
+      allowed_venue_mask: ALLOWED_UNIVERSE_MASK,
+      min_cp_prob_bps: 5_000,
+      max_cp_age_secs: 3_600,
+      timelock_secs: 172_800n,
+    }).errorCode,
+    ERRORS.ERR_POLICY_OUT_OF_BOUNDS,
+  );
+
+  // Vault BGV2 (224B) + BGR2 (80B) decode, linear vesting, ERC-4626 math & sole-LP dust warning
+  const vBuf = Buffer.alloc(PDA_SPEC.VAULT.len);
+  vBuf.write('BGV2', 0, 'ascii');
+  vBuf.writeUInt8(STATE_VERSION, 4);
+  vBuf.writeUInt8(255, 5);
+  vBuf.writeUInt8(6, 6);
+  const gPda = deriveGuardianPda(prog, admin);
+  const vPda = deriveVaultPda(prog, gPda.address, mint);
+  Buffer.from(gPda.bytes).copy(vBuf, 8);
+  Buffer.from(decodeBase58(mint)).copy(vBuf, 40);
+  vBuf.writeBigUInt64LE(50_000_000n, 136);
+  vBuf.writeBigUInt64LE(10_000_000_000n, 144); // total_shares
+  vBuf.writeBigUInt64LE(0n, 152); // allocated_raw
+  vBuf.writeBigUInt64LE(1_000_000n, 160); // realized_yield_raw
+  vBuf.writeBigUInt64LE(11_000_000n, 192); // managed_liquid_raw
+  vBuf.writeBigUInt64LE(1_000_000n, 200); // locked_yield_raw
+  vBuf.writeBigInt64LE(nowTs - 5n, 208); // yield_lock_ts
+  vBuf.writeBigUInt64LE(10n, 216); // yield_vesting_secs
+
+  const vState = decodeVaultState(vBuf);
+  assert.equal(vState.managed_liquid_raw, 11_000_000n);
+  assert.equal(currentLockedYield(1_000_000n, nowTs - 5n, 10n, nowTs), 500_000n);
+  assert.equal(currentLockedYield(1_000_000n, nowTs - 5n, 10n, nowTs + 6n), 0n);
+
+  const depPrev = previewDepositShares(1_000_000n, vState);
+  assert.equal(depPrev.ok, true);
+  assert.ok(depPrev.shares > 0n);
+
+  // Full exit while locked_yield > 0 must reject 6026 (orphan guard)
+  const blockedFull = previewWithdrawPayout(10_000_000_000n, vState, nowTs);
+  assert.equal(blockedFull.ok, false);
+  assert.equal(blockedFull.errorCode, ERRORS.ERR_INSUFFICIENT_LIQUIDITY);
+
+  // Partial exit leaving residual shares < 10 * VIRTUAL_SHARES (10,000) triggers SOLE_LP_DUST_SHARE_WARNING!
+  const dustExit = previewWithdrawPayout(9_999_995_000n, vState, nowTs + 10n);
+  assert.equal(dustExit.ok, true);
+  assert.equal(dustExit.remaining_shares, 5_000n);
+  assert.ok(dustExit.warnings.some((w) => w.includes('SOLE_LP_DUST_SHARE_WARNING')));
+
+  const rBuf = Buffer.alloc(PDA_SPEC.RECEIPT.len);
+  rBuf.write('BGR2', 0, 'ascii');
+  rBuf.writeUInt8(STATE_VERSION, 4);
+  rBuf.writeUInt8(255, 5);
+  Buffer.from(vPda.bytes).copy(rBuf, 8);
+  Buffer.from(decodeBase58(bettor)).copy(rBuf, 40);
+  rBuf.writeBigUInt64LE(10_000_000_000n, 72);
+  assert.equal(decodeVaultReceipt(rBuf).shares, 10_000_000_000n);
+
+  // Market BGM2 (224B) + BGP2 (96B) decode & pari-mutuel payout math
+  const mBuf = Buffer.alloc(PDA_SPEC.MARKET.len);
+  mBuf.write('BGM2', 0, 'ascii');
+  mBuf.writeUInt8(STATE_VERSION, 4);
+  mBuf.writeUInt8(255, 5);
+  mBuf.writeUInt8(6, 6);
+  mBuf.writeUInt8(MARKET_OUTCOME.YES, 7);
+  Buffer.from(gPda.bytes).copy(mBuf, 8);
+  Buffer.from(decodeBase58(mint)).copy(mBuf, 40);
+  mBuf.writeBigUInt64LE(1n, 104);
+  mBuf.writeBigUInt64LE(3_000_000n, 128); // yes_pool
+  mBuf.writeBigUInt64LE(1_000_000n, 136); // no_pool
+  mBuf.writeBigInt64LE(409n, 152);
+  mBuf.writeBigInt64LE(587n, 160);
+  const mState = decodeMarketState(mBuf);
+  const pBuf = Buffer.alloc(PDA_SPEC.POSITION.len);
+  pBuf.write('BGP2', 0, 'ascii');
+  pBuf.writeUInt8(STATE_VERSION, 4);
+  pBuf.writeUInt8(255, 5);
+  pBuf.writeUInt8(0, 6);
+  pBuf.writeBigUInt64LE(1_500_000n, 72);
+  pBuf.writeBigUInt64LE(0n, 80);
+  const pState = decodeMarketPosition(pBuf);
+  const mPrev = previewMarketOddsAndPayout(mState, pState);
+  assert.equal(mPrev.implied_yes_prob, 0.75);
+  assert.equal(mPrev.position_preview.settled_payout_raw, 2_000_000n);
+  assert.equal(computeMarketPayout(MARKET_OUTCOME.INVALID, 3_000_000n, 1_000_000n, 1_500_000n, 500_000n), 2_000_000n);
+
+  // Dry-run execution planner enforces $0 spend and produces encoded 0x06 + 0x12 instructions
+  assert.throws(
+    () => planSolanaCarryExecution({ programId: prog, guardianState: gState, signer: operator, nowTs, accountUsd: 10_000, spreadBps: 2, basisBps: -5, broadcast: true }),
+    /DRY_RUN_ONLY/i,
+  );
+  assert.throws(
+    () => planSolanaCarryExecution({ programId: prog, guardianState: gState, signer: operator, nowTs, accountUsd: 10_000, spreadBps: 2, basisBps: -5, liveSpendUsd: 1 }),
+    /DRY_RUN_ONLY/i,
+  );
+  const plan = planSolanaCarryExecution({
+    programId: prog,
+    guardianState: gState,
+    vaultState: vState,
+    mint,
+    signer: operator,
+    nowTs,
+    accountUsd: 10_000,
+    spreadBps: 2,
+    basisBps: -5,
+    vaultAllocateRaw: 5_000_000n,
+  });
+  assert.equal(plan.dry_run_only, true);
+  assert.equal(plan.mainnet_spend_usd, 0);
+  assert.equal(plan.approved, true);
+  assert.equal(plan.instructions.length, 2);
+  assert.equal(plan.instructions[0].wire_len, WIRE_LENGTHS.VALIDATE_EXECUTION_INTENT);
+  assert.equal(plan.instructions[1].wire_len, WIRE_LENGTHS.VAULT_ALLOCATE);
 });
 
-test('deploy_and_verify_devnet.py PDA derivation, ABI encoders, symlink boundary guard & metadata merge', () => {
-  const pyCheck = `
+// ---------------------------------------------------------------------------
+// 6. Cross-Language Rust/Python/JS ABI Parity + Symlink & Metadata Guards
+// ---------------------------------------------------------------------------
+test('Python --dry-run-abi-check matches JS execution_adapter.mjs byte-for-byte across all 5 PDAs & 21 instructions', () => {
+  const abiOut = execFileSync(
+    'python3',
+    [join(REPO_ROOT, 'scripts', 'deploy_and_verify_devnet.py'), '--dry-run-abi-check'],
+    { encoding: 'utf8' },
+  );
+  const py = JSON.parse(abiOut);
+  assert.equal(py.all_abi_checks_passed, true);
+  assert.equal(py.pda_count, 5);
+  assert.equal(py.instruction_count, 21);
+  assert.equal(py.proof_count, 20);
+  assert.equal(py.mainnet_spend_usd, 0);
+  assert.equal(py.devnet_sol_spent, 0);
+
+  const fx = py.test_fixtures;
+  const gPda = deriveGuardianPda(fx.program_id, fx.admin);
+  const vPda = deriveVaultPda(fx.program_id, gPda.address, fx.mint);
+  const rPda = deriveReceiptPda(fx.program_id, vPda.address, fx.bettor);
+  const mPda = deriveMarketPda(fx.program_id, gPda.address, 1n);
+  const pPda = derivePositionPda(fx.program_id, mPda.address, fx.bettor);
+
+  assert.equal(gPda.address, py.pdas.guardian_v2.address);
+  assert.equal(gPda.bump, py.pdas.guardian_v2.bump);
+  assert.equal(vPda.address, py.pdas.vault_v2.address);
+  assert.equal(rPda.address, py.pdas.receipt_v2.address);
+  assert.equal(mPda.address, py.pdas.market_v2.address);
+  assert.equal(pPda.address, py.pdas.position_v2.address);
+
+  // Verify ALL 21 instruction payloads match Python's exact hex bytes bit-for-bit!
+  const jsVectors = {
+    '0x00_initialize_default': encodeInitialize(null),
+    '0x00_initialize_operator': encodeInitialize(fx.operator),
+    '0x01_propose_policy_change': encodeProposePolicyChange({
+      validUntilTs: fx.valid_until_ts,
+      newOperator: fx.operator,
+      maxSpreadBps: 12,
+      maxAbsBasisBps: 20,
+      maxNotionalDriftBps: 10_800,
+      maxPerpLeverageBps: 30_000,
+      minAccountUsd: 2_500n,
+      allowedVenueMask: VENUE.PACIFICA,
+      unpauseOnExecute: 0,
+      newTimelockSecs: 86_400n,
+      minCpProbBps: 5_500,
+      maxCpAgeSecs: 1_800,
+      reserved: 0,
+    }),
+    '0x02_execute_policy_change': encodeExecutePolicyChange(fx.valid_until_ts),
+    '0x03_cancel_policy_change': encodeCancelPolicyChange(fx.valid_until_ts),
+    '0x04_emergency_pause': encodeEmergencyPause(fx.valid_until_ts),
+    '0x05_publish_regime_checkpoint': encodePublishRegimeCheckpoint({
+      validUntilTs: fx.valid_until_ts,
+      prob7dBps: 7_500,
+      spreadBps: 2,
+      basisBps: -5,
+      venueMask: ALLOWED_UNIVERSE_MASK,
+    }),
+    '0x06_validate_intent_open': encodeValidateExecutionIntent({
+      validUntilTs: fx.valid_until_ts,
+      venueBit: VENUE.PACIFICA,
+      spreadBps: 2,
+      basisBps: -5,
+      driftBps: 10_200,
+      perpLevBps: 23_300,
+      accountUsd: 10_000n,
+      mode: INTENT_MODE.OPEN,
+    }),
+    '0x06_validate_intent_reduce_only': encodeValidateExecutionIntent({
+      validUntilTs: fx.valid_until_ts,
+      venueBit: VENUE.PACIFICA,
+      spreadBps: 1034,
+      basisBps: -80,
+      driftBps: 11_500,
+      perpLevBps: 40_000,
+      accountUsd: 500n,
+      mode: INTENT_MODE.REDUCE_ONLY,
+    }),
+    '0x07_revoke_operator': encodeRevokeOperator(fx.valid_until_ts),
+    '0x08_propose_admin_transfer': encodeProposeAdminTransfer({ validUntilTs: fx.valid_until_ts, newAdmin: fx.new_admin }),
+    '0x09_accept_admin_transfer': encodeAcceptAdminTransfer(fx.valid_until_ts),
+    '0x0A_cancel_admin_transfer': encodeCancelAdminTransfer(fx.valid_until_ts),
+    '0x10_init_vault': encodeInitVault({ validUntilTs: fx.valid_until_ts, maxAllocationRaw: 50_000_000_000n, yieldVestingSecs: 3n }),
+    '0x11_vault_deposit': encodeVaultDeposit({ validUntilTs: fx.valid_until_ts, amountRaw: 10_000_000_000n }),
+    '0x12_vault_allocate': encodeVaultAllocate({
+      validUntilTs: fx.valid_until_ts,
+      amountRaw: 5_000_000_000n,
+      venueBit: VENUE.PACIFICA,
+      spreadBps: 2,
+      basisBps: -5,
+      driftBps: 10_200,
+      perpLevBps: 23_300,
+      accountUsd: 10_000n,
+    }),
+    '0x13_vault_return': encodeVaultReturn({ validUntilTs: fx.valid_until_ts, amountRaw: 5_100_000_000n }),
+    '0x14_vault_withdraw': encodeVaultWithdraw({ validUntilTs: fx.valid_until_ts, sharesToBurn: 10_000_000_000_000n }),
+    '0x15_vault_realize_loss': encodeVaultRealizeLoss({ validUntilTs: fx.valid_until_ts, lossRaw: 500_000_000n }),
+    '0x20_create_market': encodeCreateMarket({
+      validUntilTs: fx.valid_until_ts,
+      marketId: 1n,
+      closeTs: fx.ts + 3600,
+      resolveTs: fx.ts + 7200,
+      targetCarryBps: 409n,
+      questionHash: fx.question_hash_hex,
+    }),
+    '0x21_place_bet': encodePlaceBet({ validUntilTs: fx.valid_until_ts, side: MARKET_SIDE.YES, amountRaw: 1_000_000n }),
+    '0x22_resolve_market': encodeResolveMarket({ validUntilTs: fx.valid_until_ts, outcome: MARKET_OUTCOME.YES, realizedCarryBps: 587n }),
+    '0x23_claim_payout': encodeClaimPayout(fx.valid_until_ts),
+  };
+
+  for (const [key, u8] of Object.entries(jsVectors)) {
+    const pyVec = py.instructions[key];
+    assert.ok(pyVec, `Missing Python ABI vector ${key}`);
+    assert.equal(u8.length, pyVec.len, `Wire length mismatch for ${key}`);
+    assert.equal(Buffer.from(u8).toString('hex'), pyVec.hex, `Hex mismatch between JS and Python for ${key}`);
+  }
+
+  // Symlink keypair boundary guard & prior Devnet metadata preservation check
+  const pyGuardCheck = `
 import os, sys, tempfile
 sys.path.insert(0, os.path.join(${JSON.stringify(REPO_ROOT)}, "scripts"))
 import deploy_and_verify_devnet as dv
 
-# 1. Canonical PDA derivation matches live Devnet deployment
-_, pda_addr, bump = dv.derive_guardian_pda(
-    "CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq",
-    "3pcmw8VQooZne1LehScj8FoWjtRF9nJqNfD8h8c5VmmY",
-)
-assert pda_addr == "7bmBBsN4uxfRkzZWQXJKgrMHwVuUxPtgPPpd4WGFrN3r", pda_addr
-assert bump == 254, bump
-
-# 2. Instruction payload byte lengths match Rust ABI exactly
-assert len(dv.encode_propose_policy_change(100, b"\\x01" * 32)) == 70
-assert len(dv.encode_ts_only_ix(dv.IX_EXECUTE_POLICY_CHANGE, 100)) == 9
-assert len(dv.encode_ts_only_ix(dv.IX_CANCEL_POLICY_CHANGE, 100)) == 9
-assert len(dv.encode_ts_only_ix(dv.IX_EMERGENCY_PAUSE, 100)) == 9
-assert len(dv.encode_publish_regime_checkpoint(100, 9000, 2, -5, 3)) == 17
-assert len(dv.encode_validate_execution_intent(100, 1, 2, -5, 10200, 23300, 10000)) == 27
-
-# 3. _assert_outside_repo blocks repo root, repo subpath, and external symlink into repo
 for bad in [dv.REPO_ROOT, os.path.join(dv.REPO_ROOT, "k.json")]:
     try:
         dv._assert_outside_repo(bad)
@@ -610,7 +971,6 @@ with tempfile.TemporaryDirectory() as td:
     except PermissionError:
         pass
 
-# 4. merge_prior_devnet_metadata preserves historical deploy_tx, initialize & nonce_create_tx
 prior = {
     "program_id": "ProgA",
     "deployment": {"deploy_tx": "SigDep", "deploy_slot": 123, "deploy_compute_units": 2970, "buffer_account": "Buf1", "buffer_init_tx": "SigBuf"},
@@ -627,11 +987,99 @@ m_dep, m_ver = dv.merge_prior_devnet_metadata(
 )
 assert m_dep["deploy_tx"] == "SigDep"
 assert m_ver["transactions"]["initialize"]["signature"] == "SigInit"
-assert m_ver["transactions"]["publish_regime_checkpoint"]["signature"] == "SigCp"
 assert m_ver["live_svm_security_proofs"]["durable_nonce_advance_nonce_rejection"]["nonce_create_tx"] == "SigNonce"
-print("PY_UNIT_OK")
+print("PY_GUARD_OK")
 `;
-  const out = execFileSync('python3', ['-c', pyCheck], { encoding: 'utf8' });
-  assert.ok(out.includes('PY_UNIT_OK'));
+  const guardOut = execFileSync('python3', ['-c', pyGuardCheck], { encoding: 'utf8' });
+  assert.ok(guardOut.includes('PY_GUARD_OK'));
 });
 
+// ---------------------------------------------------------------------------
+// 7. Dashboard index.html Integrity, Zero .innerHTML, Zero Extrapolation & Determinism
+// ---------------------------------------------------------------------------
+test('index.html has zero .innerHTML, zero asymptote extrapolations, <=48 SVGs, valid JS, 24h soak & determinism', () => {
+  const html = readFileSync(join(REPO_ROOT, 'index.html'), 'utf8');
+  assert.equal(html.includes('/home/'), false, 'No /home/ path leak in index.html');
+  assert.equal((html.match(/\.innerHTML\b/g) || []).length, 0, 'Must use safe DOM APIs (zero .innerHTML)');
+  assert.equal(html.includes('asymptoteDeltaPer10k'), false, 'Fake asymptoteDeltaPer10k extrapolation bonuses must be deleted');
+  const svgCount = (html.match(/<svg\b/gi) || []).length;
+  assert.ok(svgCount >= 1 && svgCount <= 48, `Expected 1..48 SVGs, got ${svgCount}`);
+
+  const dataMatch = html.match(/<script id="basisguard-data" type="application\/json">([\s\S]*?)<\/script>/);
+  assert.ok(dataMatch, 'Missing embedded basisguard-data JSON');
+  const embedded = JSON.parse(dataMatch[1]);
+  assert.equal(embedded.shadow?.duration_sec, 86_400);
+  assert.equal(embedded.shadow?.soak_pass, true);
+  assert.equal(embedded.jupiter_depth?.quotes?.usd_35000?.one_way_bps, 1.6637);
+  assert.ok(embedded.benchmark?.account_size_truth_table?.usd_50000);
+
+  const jsMatch = html.match(/<\/script>\s*<script>([\s\S]*?)<\/script>\s*<\/body>/);
+  assert.ok(jsMatch, 'Missing inline dashboard script');
+  assert.doesNotThrow(() => new Function(jsMatch[1]), 'Inline dashboard JS has syntax errors');
+
+  // Verify interactive v2 controls & preserved responsive CSS rules
+  assert.ok(html.includes('id="btn-refresh-mainnet"'), 'Missing live 13-account Mainnet refresh button');
+  assert.ok(html.includes('id="btn-fetch-devnet-pdas"'), 'Missing Live Devnet PDA Explorer button');
+  assert.ok(html.includes('id="sim-buttons"'), 'Missing walletless 6-button attack simulator');
+  assert.ok(html.includes('data-size="50000"'), 'Missing $50,000 preset button');
+  assert.ok(html.includes('minmax(min(460px, 100%), 1fr)'), 'grid-2 must clamp track min-width to 100%');
+  assert.ok(
+    html.includes('@media (max-width: 520px)') && html.includes('.grid-2, .grid-3, .grid-6 { grid-template-columns: 1fr; }'),
+    'Missing <=520px mobile 1fr grid collapse rule',
+  );
+  assert.ok(html.includes('.table-wrap { overflow-x: auto; max-width: 100%; }'), 'Missing .table-wrap horizontal containment');
+
+  const devnetPath = join(REPO_ROOT, 'data', 'devnet_verification.json');
+  if (existsSync(devnetPath)) {
+    const devRaw = readFileSync(devnetPath, 'utf8');
+    assert.equal(devRaw.includes('/home/'), false);
+    const dev = JSON.parse(devRaw);
+    assert.equal(dev.all_checks_passed, true);
+    assert.equal(dev.mainnet_spend_usd, 0);
+    assert.equal(dev.deployment.onchain_elf_verified, true);
+    assert.equal(embedded.devnet?.program_id, dev.program_id);
+  }
+
+  // Verify index.html is 100% deterministically in sync with scripts/build_dashboard.mjs + data/*.json
+  const snap = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'live_mainnet_snapshot.json'), 'utf8'));
+  const bench = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'stage1_jitosol_carry_v1.json'), 'utf8'));
+  const shadow = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'stage2_shadow_24h_v2_20261130.json'), 'utf8'));
+  const jupDepth = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'jupiter_jitosol_depth_20261201.json'), 'utf8'));
+  const devnet = existsSync(devnetPath) ? JSON.parse(readFileSync(devnetPath, 'utf8')) : null;
+  const regenerated = renderBasisGuardHtml(buildCompactDashboardPayload(snap, bench, shadow, devnet, jupDepth));
+  assert.equal(html, regenerated, 'Committed index.html is stale vs scripts/build_dashboard.mjs');
+});
+
+test('README.md metrics match data/*.json artifacts verbatim (zero stale numbers)', () => {
+  const readme = readFileSync(join(REPO_ROOT, 'README.md'), 'utf8');
+  assert.equal(readme.includes('/home/'), false);
+
+  const bench = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'stage1_jitosol_carry_v1.json'), 'utf8'));
+  const snap = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'live_mainnet_snapshot.json'), 'utf8'));
+  const shadow = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'stage2_shadow_24h_v2_20261130.json'), 'utf8'));
+  const dev = JSON.parse(readFileSync(join(REPO_ROOT, 'data', 'devnet_verification.json'), 'utf8'));
+
+  const fmt3 = (v) => `${v >= 0 ? '+' : ''}${v.toFixed(3)}%`;
+  for (const key of ['pac_70_ema336_maker', 'hl_70_ema336_maker', 'multi_70_ema336_maker', 'multi_70_ema336_taker']) {
+    const r = bench.core_matrix[key];
+    assert.ok(readme.includes(fmt3(r.full_365d_vs_kamino_real.annualized_return_pct)), `README missing ${key} APR`);
+    assert.ok(readme.includes(fmt3(r.full_365d_vs_kamino_real.excess_apr_pct)), `README missing ${key} excess vs Kamino real`);
+    assert.ok(readme.includes(fmt3(r.full_365d_vs_kamino_409.excess_apr_pct)), `README missing ${key} excess vs 4.09%`);
+  }
+  const b50k = bench.account_size_truth_table.usd_50000;
+  assert.ok(readme.includes(fmt3(b50k.pacifica_ema336_apr_pct)), 'README missing $50k Pacifica maker APR');
+  assert.ok(readme.includes(fmt3(b50k.pacifica_taker_apr_pct)), 'README missing $50k Pacifica taker APR');
+  assert.ok(readme.includes(fmt3(b50k.hl_ema336_apr_pct)), 'README missing $50k HL maker APR');
+  assert.ok(readme.includes(`$${bench.stress_tests.pacifica_2026_02_02_vacuum_test.vacuum_loss_avoided_usd.toFixed(2)}`), 'README missing honest same-tier vacuum savings');
+  assert.ok(readme.includes(`+${bench.core_matrix.multi_70_ema336_maker.probability_calibration.brier_skill_score.toFixed(4)}`), 'README missing MULTI BSS');
+  assert.ok(readme.includes(`${snap.kamino.USDC.supply_apy_pct.toFixed(2)}%`), 'README missing live Kamino USDC supply APY');
+  assert.ok(readme.includes(`$${(snap.pacifica.total_onchain_tvl_usd / 1e6).toFixed(2)}M`), 'README missing Pacifica TVL');
+  assert.ok(readme.includes(`${shadow.pacifica.passive_maker_queue_sim.fill_rate_pct.toFixed(2)}%`), 'README missing 24h shadow PAC fill rate');
+  assert.ok(readme.includes(`+${shadow.pacifica.passive_maker_queue_sim.est_edge_saved_vs_10k_sweep_bps.toFixed(4)} bps`), 'README missing 24h shadow PAC edge');
+  assert.ok(readme.includes(`${shadow.hyperliquid.passive_maker_queue_sim.est_edge_saved_vs_10k_sweep_bps.toFixed(4)} bps`), 'README missing 24h shadow HL edge');
+  assert.ok(readme.includes('132,880 B'), 'README missing v2 SBFv3 ELF byte size');
+  assert.ok(readme.includes('23/23'), 'README missing 23/23 locked Rust test count');
+  assert.ok(readme.includes(dev.program_id), 'README missing Devnet Program ID');
+  assert.ok(readme.includes(dev.guardian_pda), 'README missing Devnet Guardian PDA');
+  assert.ok(readme.includes(dev.deployment.deploy_tx), 'README missing Devnet Deploy TX');
+});

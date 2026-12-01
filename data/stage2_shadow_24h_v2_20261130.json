@@ -1,0 +1,307 @@
+{
+  "schema": "sol-trading-lab/stage2-carry-shadow/v1",
+  "started_at_utc": "2026-11-29T21:24:07.068Z",
+  "ended_at_utc": "2026-11-30T21:24:07.071Z",
+  "duration_sec": 86400,
+  "wallet_spend_usd": 0,
+  "startup_rss_mib": 55.21,
+  "final_rss_mib": 41.06,
+  "peak_rss_mib": 76.08,
+  "peak_rss_at_utc": "2026-11-29T21:26:11.131Z",
+  "peak_rss_anon_mib": 39.73,
+  "final_rss_anon_mib": 23.75,
+  "warmup_rss_anon_mib": 22.5,
+  "rss_under_100_mib": true,
+  "rss_anon_under_60_mib": true,
+  "rss_under_80_mib": true,
+  "crashes": 0,
+  "error_count": 0,
+  "parse_errors": 0,
+  "ws_errors": 0,
+  "jupiter_errors": 0,
+  "errors": [],
+  "ndjson_gz_records": 169175,
+  "ndjson_gz_bytes": 4257413,
+  "circuit_breaker_thresholds": {
+    "max_spread_bps": 15,
+    "max_abs_basis_bps": 25
+  },
+  "hyperliquid": {
+    "ws_url": "wss://api.hyperliquid.xyz/ws",
+    "connects": 9,
+    "reconnects": 8,
+    "watchdog_resets": 0,
+    "pings_sent": 3455,
+    "pongs_received": 3455,
+    "end_ws_open": true,
+    "connected_ms": 86382241,
+    "uptime_pct": 99.98,
+    "ping_coverage_pct": 100,
+    "pong_ratio_pct": 100,
+    "max_book_gap_ms": 2894,
+    "max_msg_gap_ms": 2894,
+    "end_book_staleness_ms": 599,
+    "end_msg_staleness_ms": 130,
+    "l2book_messages": 159412,
+    "active_asset_ctx_messages": 84437,
+    "last_bbo": {
+      "bid": 71.009,
+      "ask": 71.01,
+      "mid": 71.0095
+    },
+    "last_ctx": {
+      "funding": 0.0000125,
+      "premium": -0.0003927088,
+      "oraclePx": 71.045,
+      "markPx": 71.01,
+      "midPx": 71.0095,
+      "openInterest": 4035246.7000000007
+    },
+    "spread_bps": {
+      "count": 159412,
+      "mean": 0.216,
+      "median": 0.1407,
+      "p95": 0.7016,
+      "min": 0.1383,
+      "max": 9.2231
+    },
+    "abs_basis_bps": {
+      "count": 159411,
+      "mean": 4.3029,
+      "median": 4.3585,
+      "p95": 7.2809,
+      "min": 0,
+      "max": 25.8764
+    },
+    "sweep_10k_buy_bps": {
+      "count": 148691,
+      "mean": 0.3296,
+      "median": 0.0709,
+      "p95": 1.4195,
+      "min": 0.0692,
+      "max": 9.1628
+    },
+    "sweep_10k_sell_bps": {
+      "count": 147796,
+      "mean": 0.3322,
+      "median": 0.0708,
+      "p95": 1.3999,
+      "min": 0.0692,
+      "max": 6.8607
+    },
+    "sweep_50k_buy_bps": {
+      "count": 90801,
+      "mean": 0.3257,
+      "median": 0.1299,
+      "p95": 1.1453,
+      "min": 0.0692,
+      "max": 9.294
+    },
+    "sweep_50k_sell_bps": {
+      "count": 90115,
+      "mean": 0.3258,
+      "median": 0.1699,
+      "p95": 1.1086,
+      "min": 0.0692,
+      "max": 7.4943
+    },
+    "vacuum_trips": 4,
+    "passive_maker_queue_sim": {
+      "orders_completed": 10020,
+      "orders_filled": 8092,
+      "orders_expired_unfilled": 1928,
+      "orders_cancelled_on_disconnect": 6,
+      "stale_markouts_dropped": 8,
+      "active_order_pending": true,
+      "fill_rate_pct": 80.76,
+      "fill_reasons": {
+        "price_crossed_through": 6763,
+        "level_cleared": 1329,
+        "bbo_queue_depleted": 0
+      },
+      "fill_latency_ms": {
+        "count": 8092,
+        "mean": 4986.4,
+        "median": 3725,
+        "p95": 13111,
+        "min": 1,
+        "max": 14995
+      },
+      "capture_vs_place_mid_bps": {
+        "count": 8092,
+        "mean": -0.7019,
+        "median": 0.0701,
+        "p95": 0.2841,
+        "min": -25.9441,
+        "max": 1.6739
+      },
+      "adverse_selection_5s_bps": {
+        "count": 8084,
+        "mean": 1.4343,
+        "median": 1.3245,
+        "p95": 6.0813,
+        "min": -17.5915,
+        "max": 22.9537
+      },
+      "est_edge_saved_vs_10k_sweep_bps": -0.371
+    }
+  },
+  "pacifica": {
+    "ws_url": "wss://ws.pacifica.fi/ws",
+    "connects": 2,
+    "reconnects": 1,
+    "scheduled_23h_reconnects": 1,
+    "watchdog_resets": 0,
+    "pings_sent": 3455,
+    "pongs_received": 3455,
+    "end_ws_open": true,
+    "connected_ms": 86396769,
+    "uptime_pct": 100,
+    "ping_coverage_pct": 100,
+    "pong_ratio_pct": 100,
+    "max_book_gap_ms": 8290,
+    "max_msg_gap_ms": 4659,
+    "end_book_staleness_ms": 770,
+    "end_msg_staleness_ms": 659,
+    "book_messages": 251376,
+    "prices_messages": 28801,
+    "last_bbo": {
+      "bid": 71.02,
+      "ask": 71.03,
+      "mid": 71.025
+    },
+    "last_price_ctx": {
+      "funding": 0.0000125,
+      "nextFunding": 0.0000125,
+      "oracle": 71.039124,
+      "mark": 71.02,
+      "mid": 71.025,
+      "openInterest": 174265.86
+    },
+    "spread_bps": {
+      "count": 251376,
+      "mean": 1.5111,
+      "median": 1.408,
+      "p95": 2.8041,
+      "min": 1.3831,
+      "max": 8.4474
+    },
+    "abs_basis_bps": {
+      "count": 251375,
+      "mean": 3.4335,
+      "median": 2.9673,
+      "p95": 8.4642,
+      "min": 0.0003,
+      "max": 37.0931
+    },
+    "sweep_10k_buy_bps": {
+      "count": 251376,
+      "mean": 0.8702,
+      "median": 0.706,
+      "p95": 1.4257,
+      "min": 0.6915,
+      "max": 10.5421
+    },
+    "sweep_10k_sell_bps": {
+      "count": 251376,
+      "mean": 0.8342,
+      "median": 0.705,
+      "p95": 1.7572,
+      "min": 0.6915,
+      "max": 11.211
+    },
+    "sweep_50k_buy_bps": {
+      "count": 251374,
+      "mean": 1.7067,
+      "median": 1.6365,
+      "p95": 2.6265,
+      "min": 0.6925,
+      "max": 14.6313
+    },
+    "sweep_50k_sell_bps": {
+      "count": 251376,
+      "mean": 1.683,
+      "median": 1.6279,
+      "p95": 2.6919,
+      "min": 0.693,
+      "max": 20.3746
+    },
+    "vacuum_trips": 32,
+    "passive_maker_queue_sim": {
+      "orders_completed": 10172,
+      "orders_filled": 8448,
+      "orders_expired_unfilled": 1724,
+      "orders_cancelled_on_disconnect": 1,
+      "stale_markouts_dropped": 2,
+      "active_order_pending": true,
+      "fill_rate_pct": 83.05,
+      "fill_reasons": {
+        "price_crossed_through": 5659,
+        "level_cleared": 2789,
+        "bbo_queue_depleted": 0
+      },
+      "fill_latency_ms": {
+        "count": 8448,
+        "mean": 4985,
+        "median": 3789.5,
+        "p95": 12999,
+        "min": 0,
+        "max": 14999
+      },
+      "capture_vs_place_mid_bps": {
+        "count": 8448,
+        "mean": -0.2109,
+        "median": 0.6994,
+        "p95": 1.39,
+        "min": -23.3529,
+        "max": 2.1482
+      },
+      "adverse_selection_5s_bps": {
+        "count": 8446,
+        "mean": 0.9524,
+        "median": 0.7051,
+        "p95": 5.5772,
+        "min": -21.9578,
+        "max": 26.421
+      },
+      "est_edge_saved_vs_10k_sweep_bps": 0.6413
+    }
+  },
+  "jupiter_jitosol_10k_quotes": {
+    "samples": 4320,
+    "end_staleness_ms": 17199,
+    "round_trip_cost_bps": {
+      "count": 4320,
+      "mean": 2.5042,
+      "median": 2.4102,
+      "p95": 3.8679,
+      "min": -5.2225,
+      "max": 8.8537
+    },
+    "one_way_cost_bps": {
+      "count": 4320,
+      "mean": 1.2521,
+      "median": 1.2052,
+      "p95": 1.934,
+      "min": -2.6113,
+      "max": 4.4269
+    },
+    "latest": {
+      "ts": 1796073829872,
+      "notional_usd": 10000,
+      "round_trip_cost_bps": 2.2213,
+      "one_way_cost_bps": 1.1107,
+      "implied_jitosol_usdc": 93.1965
+    }
+  },
+  "soak_pass_checks": {
+    "end_sockets_open": true,
+    "all_feeds_populated": true,
+    "zero_parse_errors": true,
+    "end_staleness_ok": true,
+    "heartbeat_and_uptime_ok": true,
+    "memory_ceiling_ok": true,
+    "memory_leak_slope_ok": true
+  },
+  "soak_pass": true
+}

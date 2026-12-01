@@ -1,6 +1,6 @@
 {
   "schema": "sol-trading-lab/stage1-carry-benchmark/v2",
-  "generated_at_utc": "2026-11-27T14:47:44.598Z",
+  "generated_at_utc": "2026-12-01T16:14:53.850Z",
   "harness": "carry-replay/v1",
   "benchmark_suite": "carry-365d-multivenue",
   "strategy_path": "strategies/stage1_jitosol_carry.ts",
@@ -220,6 +220,25 @@
       "short_utilization_pct": 64.23
     }
   },
+  "live_depth_anchors": {
+    "soak_24h_source": "data/stage2_shadow_24h_v2_20261130.json",
+    "jupiter_depth_source": "data/jupiter_jitosol_depth_20261201.json",
+    "jupiter_24h_10k_one_way_bps": 1.2521,
+    "jupiter_24h_10k_samples": 4320,
+    "jupiter_depth_curve_one_way_bps": {
+      "usd_1000": 0.7087,
+      "usd_10000": 1.2618,
+      "usd_35000": 1.6637,
+      "usd_50000": 2.1147,
+      "usd_100000": 2.6438
+    },
+    "pacifica_24h_sweep_10k_mean_bps": 0.8522,
+    "pacifica_24h_sweep_50k_mean_bps": 1.6949,
+    "pacifica_50k_incremental_sweep_bps": 0.8427,
+    "hyperliquid_24h_sweep_10k_mean_bps": 0.3309,
+    "hyperliquid_24h_sweep_50k_mean_bps": 0.3258,
+    "hyperliquid_50k_incremental_sweep_bps": 0
+  },
   "causality_audit": {
     "prefix_hours_tested": 2000,
     "total_hours": 8772,
@@ -231,8 +250,8 @@
     "passed": true,
     "live_spend_usd": 0,
     "minimum_viable_account_usd": 2000,
-    "capital_gate": "PASS_STAGE1_GATED_AT_0_USD_AWAITING_STAGE2_SHADOW",
-    "summary": "STAGE-1 PASS v2 (>= $2,000 sizing gate, $0 live spend): Parameter-free Econ-EMA-336h + kam72h + Sweep@10% + explicit HL $1/Relay (2.37/3.10 bps) & PAC $1 fees beats real Kamino (3.817%) AND forward 4.09% across BOTH H1 (Bear) and H2 (Recovery) on Solana-native Pacifica (+5.961%), cross-chain HL (+5.55%), and Multi-Venue Router (+6.013%, next-bar audit +5.828%, Excess Sharpe +1.297, MaxDD 0.3227%)."
+    "capital_gate": "PASS_STAGE1_AND_24H_STAGE2_SHADOW_GATED_AT_0_USD_AWAITING_STAGE3",
+    "summary": "STAGE-1 PASS v2 (>= $2,000 sizing gate, $0 live spend): Parameter-free Econ-EMA-336h + kam72h + Sweep@10% + explicit HL $1/Relay (2.37/3.10 bps) & PAC $1 fees beats real Kamino (3.817%) AND forward 4.09% across BOTH H1 (Bear) and H2 (Recovery) on Solana-native Pacifica (+5.961% @ $10k, +5.871% @ $50k depth-adjusted), cross-chain HL (+5.55% @ $10k), and Multi-Venue Router (+6.013%, next-bar audit +5.828%, Excess Sharpe +1.297, MaxDD 0.3227%)."
   },
   "baselines": {
     "always_kamino": {
@@ -247,6 +266,7 @@
         "rt_bps": 5.2,
         "hl_perp_one_way_bps": 1.5,
         "pac_perp_one_way_bps": 1.5,
+        "perp_extra_impact_bps_by_venue": {},
         "spot_one_way_bps": 1.1,
         "explicit_bridge_fees": true,
         "hl_withdraw_fee_usd": 1,
@@ -384,6 +404,7 @@
         "rt_bps": 5.2,
         "hl_perp_one_way_bps": 1.5,
         "pac_perp_one_way_bps": 1.5,
+        "perp_extra_impact_bps_by_venue": {},
         "spot_one_way_bps": 1.1,
         "explicit_bridge_fees": true,
         "hl_withdraw_fee_usd": 1,
@@ -521,6 +542,7 @@
         "rt_bps": 5.2,
         "hl_perp_one_way_bps": 1.5,
         "pac_perp_one_way_bps": 1.5,
+        "perp_extra_impact_bps_by_venue": {},
         "spot_one_way_bps": 1.1,
         "explicit_bridge_fees": true,
         "hl_withdraw_fee_usd": 1,
@@ -658,6 +680,7 @@
         "rt_bps": 5.2,
         "hl_perp_one_way_bps": 1.5,
         "pac_perp_one_way_bps": 1.5,
+        "perp_extra_impact_bps_by_venue": {},
         "spot_one_way_bps": 1.1,
         "explicit_bridge_fees": true,
         "hl_withdraw_fee_usd": 1,
@@ -797,6 +820,7 @@
         "rt_bps": 5.2,
         "hl_perp_one_way_bps": 1.5,
         "pac_perp_one_way_bps": 1.5,
+        "perp_extra_impact_bps_by_venue": {},
         "spot_one_way_bps": 1.1,
         "explicit_bridge_fees": true,
         "hl_withdraw_fee_usd": 1,
@@ -978,6 +1002,7 @@
         "rt_bps": 5.2,
         "hl_perp_one_way_bps": 1.5,
         "pac_perp_one_way_bps": 1.5,
+        "perp_extra_impact_bps_by_venue": {},
         "spot_one_way_bps": 1.1,
         "explicit_bridge_fees": true,
         "hl_withdraw_fee_usd": 1,
@@ -1160,6 +1185,7 @@
         "rt_bps": 5.2,
         "hl_perp_one_way_bps": 1.5,
         "pac_perp_one_way_bps": 1.5,
+        "perp_extra_impact_bps_by_venue": {},
         "spot_one_way_bps": 1.1,
         "explicit_bridge_fees": true,
         "hl_withdraw_fee_usd": 1,
@@ -1341,6 +1367,7 @@
         "rt_bps": 11.2,
         "hl_perp_one_way_bps": 4.5,
         "pac_perp_one_way_bps": 4,
+        "perp_extra_impact_bps_by_venue": {},
         "spot_one_way_bps": 1.1,
         "explicit_bridge_fees": true,
         "hl_withdraw_fee_usd": 1,
@@ -1522,6 +1549,7 @@
         "rt_bps": 5.2,
         "hl_perp_one_way_bps": 1.5,
         "pac_perp_one_way_bps": 1.5,
+        "perp_extra_impact_bps_by_venue": {},
         "spot_one_way_bps": 1.1,
         "explicit_bridge_fees": true,
         "hl_withdraw_fee_usd": 1,
@@ -1703,6 +1731,7 @@
         "rt_bps": 5.2,
         "hl_perp_one_way_bps": 1.5,
         "pac_perp_one_way_bps": 1.5,
+        "perp_extra_impact_bps_by_venue": {},
         "spot_one_way_bps": 1.1,
         "explicit_bridge_fees": true,
         "hl_withdraw_fee_usd": 1,
@@ -1885,6 +1914,7 @@
         "rt_bps": 5.2,
         "hl_perp_one_way_bps": 1.5,
         "pac_perp_one_way_bps": 1.5,
+        "perp_extra_impact_bps_by_venue": {},
         "spot_one_way_bps": 1.1,
         "explicit_bridge_fees": true,
         "hl_withdraw_fee_usd": 1,
@@ -2066,6 +2096,7 @@
         "rt_bps": 10.2,
         "hl_perp_one_way_bps": 4.5,
         "pac_perp_one_way_bps": 4,
+        "perp_extra_impact_bps_by_venue": {},
         "spot_one_way_bps": 1.1,
         "explicit_bridge_fees": true,
         "hl_withdraw_fee_usd": 1,
@@ -2247,6 +2278,7 @@
         "rt_bps": 5.2,
         "hl_perp_one_way_bps": 1.5,
         "pac_perp_one_way_bps": 1.5,
+        "perp_extra_impact_bps_by_venue": {},
         "spot_one_way_bps": 1.1,
         "explicit_bridge_fees": true,
         "hl_withdraw_fee_usd": 1,
@@ -2428,6 +2460,7 @@
         "rt_bps": 5.2,
         "hl_perp_one_way_bps": 1.5,
         "pac_perp_one_way_bps": 1.5,
+        "perp_extra_impact_bps_by_venue": {},
         "spot_one_way_bps": 1.1,
         "explicit_bridge_fees": true,
         "hl_withdraw_fee_usd": 1,
@@ -2610,6 +2643,7 @@
         "rt_bps": 11.2,
         "hl_perp_one_way_bps": 4.5,
         "pac_perp_one_way_bps": 4,
+        "perp_extra_impact_bps_by_venue": {},
         "spot_one_way_bps": 1.1,
         "explicit_bridge_fees": true,
         "hl_withdraw_fee_usd": 1,
@@ -2783,6 +2817,15 @@
   "account_size_truth_table": {
     "usd_200": {
       "account_usd": 200,
+      "spot_one_way_bps": 1.1,
+      "maker_perp_extra_impact_bps": {
+        "PAC": 0,
+        "HL": 0
+      },
+      "taker_perp_extra_impact_bps": {
+        "PAC": 0,
+        "HL": 0
+      },
       "pacifica_ema336_apr_pct": 1.984,
       "pacifica_taker_apr_pct": 1.941,
       "pacifica_h1_ex_pct": 0,
@@ -2826,6 +2869,15 @@
     },
     "usd_500": {
       "account_usd": 500,
+      "spot_one_way_bps": 1.1,
+      "maker_perp_extra_impact_bps": {
+        "PAC": 0,
+        "HL": 0
+      },
+      "taker_perp_extra_impact_bps": {
+        "PAC": 0,
+        "HL": 0
+      },
       "pacifica_ema336_apr_pct": 3.13,
       "pacifica_taker_apr_pct": 2.905,
       "pacifica_h1_ex_pct": -0.281,
@@ -2869,6 +2921,15 @@
     },
     "usd_1900": {
       "account_usd": 1900,
+      "spot_one_way_bps": 1.1,
+      "maker_perp_extra_impact_bps": {
+        "PAC": 0,
+        "HL": 0
+      },
+      "taker_perp_extra_impact_bps": {
+        "PAC": 0,
+        "HL": 0
+      },
       "pacifica_ema336_apr_pct": 5.284,
       "pacifica_taker_apr_pct": 5.085,
       "pacifica_h1_ex_pct": 0.414,
@@ -2912,6 +2973,15 @@
     },
     "usd_2000": {
       "account_usd": 2000,
+      "spot_one_way_bps": 1.1,
+      "maker_perp_extra_impact_bps": {
+        "PAC": 0,
+        "HL": 0
+      },
+      "taker_perp_extra_impact_bps": {
+        "PAC": 0,
+        "HL": 0
+      },
       "pacifica_ema336_apr_pct": 5.379,
       "pacifica_taker_apr_pct": 5.18,
       "pacifica_h1_ex_pct": 0.559,
@@ -2955,6 +3025,15 @@
     },
     "usd_10000": {
       "account_usd": 10000,
+      "spot_one_way_bps": 1.1,
+      "maker_perp_extra_impact_bps": {
+        "PAC": 0,
+        "HL": 0
+      },
+      "taker_perp_extra_impact_bps": {
+        "PAC": 0,
+        "HL": 0
+      },
       "pacifica_ema336_apr_pct": 5.961,
       "pacifica_taker_apr_pct": 5.728,
       "pacifica_h1_ex_pct": 0.761,
@@ -2993,6 +3072,58 @@
       "multi_pac_withdrawals": 12,
       "multi_hl_withdrawals": 11,
       "multi_explicit_drag_pct": 0.383,
+      "multi_routed_to_kamino_only": false,
+      "multi_viable": true
+    },
+    "usd_50000": {
+      "account_usd": 50000,
+      "spot_one_way_bps": 1.6637,
+      "maker_perp_extra_impact_bps": {
+        "PAC": 0.8427,
+        "HL": 0
+      },
+      "taker_perp_extra_impact_bps": {
+        "PAC": 1.6949,
+        "HL": 0.3258
+      },
+      "pacifica_ema336_apr_pct": 5.871,
+      "pacifica_taker_apr_pct": 5.505,
+      "pacifica_h1_ex_pct": 0.741,
+      "pacifica_h2_ex_pct": 3.432,
+      "pacifica_taker_h1_ex_pct": 0.43,
+      "pacifica_taker_h2_ex_pct": 3.011,
+      "pacifica_excess_vs_kam_real_pct": 2.071,
+      "pacifica_excess_vs_kam_409_pct": 1.781,
+      "pacifica_max_dd_pct": 0.325,
+      "pacifica_withdrawals": 16,
+      "pacifica_withdraw_fee_drag_pct": 0.032,
+      "pacifica_viable": true,
+      "hl_ema336_apr_pct": 5.605,
+      "hl_taker_apr_pct": 5.134,
+      "hl_h1_ex_pct": 1.238,
+      "hl_h2_ex_pct": 2.382,
+      "hl_taker_h1_ex_pct": 0.837,
+      "hl_taker_h2_ex_pct": 1.839,
+      "hl_excess_vs_kam_real_pct": 1.805,
+      "hl_excess_vs_kam_409_pct": 1.515,
+      "hl_max_dd_pct": 0.1018,
+      "hl_withdrawals": 18,
+      "hl_bridge_transfers": 32,
+      "hl_margin_park_events": 0,
+      "hl_withdraw_and_bridge_drag_pct": 0.225,
+      "hl_viable": true,
+      "multi_ema336_apr_pct": 6.019,
+      "multi_taker_apr_pct": 5.321,
+      "multi_h1_ex_pct": 1.011,
+      "multi_h2_ex_pct": 3.456,
+      "multi_taker_h1_ex_pct": 0.416,
+      "multi_taker_h2_ex_pct": 2.65,
+      "multi_excess_vs_kam_real_pct": 2.22,
+      "multi_excess_vs_kam_409_pct": 1.929,
+      "multi_max_dd_pct": 0.3218,
+      "multi_pac_withdrawals": 12,
+      "multi_hl_withdrawals": 11,
+      "multi_explicit_drag_pct": 0.199,
       "multi_routed_to_kamino_only": false,
       "multi_viable": true
     }
@@ -3059,14 +3190,16 @@
     "pacifica_2026_02_02_vacuum_test": {
       "event_utc": "2026-02-02T00:00:00.000Z",
       "event_spread_bps": 1034.41,
+      "same_tier_comparison": true,
+      "protected_execution_tier": "taker",
       "protected_post_only_vacuum_slippage_usd": 0,
-      "protected_post_only_max_dd_pct": 3.837,
+      "protected_post_only_max_dd_pct": 3.8412,
       "unprotected_taker_execution_tier": "taker",
       "unprotected_taker_half_spread_slippage_usd": 362.53,
       "unprotected_taker_vacuum_slippage_usd": 362.53,
       "unprotected_taker_max_dd_pct": 8.0604,
-      "vacuum_loss_avoided_usd": 775.11,
-      "vacuum_loss_avoided_bps": 775.1
+      "vacuum_loss_avoided_usd": 766.19,
+      "vacuum_loss_avoided_bps": 766.2
     },
     "next_bar_fill_audit": {
       "hl_same_bar_apr_pct": 5.55,
