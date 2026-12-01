@@ -483,7 +483,14 @@ export function encodeProposePolicyChange({
   dv.setUint16(47, toU16(maxPerpLeverageBps, 'maxPerpLeverageBps'), true);
   dv.setBigUint64(49, toBigU64(minAccountUsd, 'minAccountUsd'), true);
   dv.setUint16(57, toU16(allowedVenueMask, 'allowedVenueMask'), true);
-  buf[59] = toU8(unpauseOnExecute ? 1 : 0, 'unpauseOnExecute');
+  let unpauseByte;
+  if (typeof unpauseOnExecute === 'boolean') {
+    unpauseByte = unpauseOnExecute ? 1 : 0;
+  } else {
+    unpauseByte = toU8(unpauseOnExecute, 'unpauseOnExecute');
+    if (unpauseByte > 1) throw new RangeError(`unpauseOnExecute must be 0, 1, or boolean, got: ${unpauseOnExecute}`);
+  }
+  buf[59] = unpauseByte;
   dv.setBigInt64(60, toBigI64(newTimelockSecs, 'newTimelockSecs'), true);
   dv.setUint16(68, toU16(minCpProbBps, 'minCpProbBps'), true);
   dv.setUint32(70, toU32(maxCpAgeSecs, 'maxCpAgeSecs'), true);
@@ -657,6 +664,9 @@ export function decodeGuardianState(raw, { allowV1 = false } = {}) {
   const version = u8[4];
 
   if (magic === 'BGG1' && allowV1) {
+    if (version !== PDA_SPEC.GUARDIAN_V1.version) {
+      throw new Error(`Invalid BGG1 Guardian header: magic=${magic} version=${version}`);
+    }
     if (u8.length < PDA_SPEC.GUARDIAN_V1.len) {
       throw new RangeError(`BGG1 account too small: ${u8.length}B < 256B`);
     }
@@ -690,7 +700,7 @@ export function decodeGuardianState(raw, { allowV1 = false } = {}) {
       reduce_only_intents: 0n,
       pause_count: dv.getUint32(212, true),
       op_revoke_count: 0,
-      pending_admin: ZERO_PUBKEY_B58,
+      pending_admin: null,
       pending_admin_eta: 0n,
       pda_seed_key: encodeBase58(u8.subarray(8, 40)),
     };
@@ -908,6 +918,9 @@ export function previewDepositShares(amountRaw, vaultState) {
   if (shares === 0n) {
     return { ok: false, errorCode: ERRORS.ERR_ZERO_AMOUNT, errorName: 'ERR_ZERO_AMOUNT', shares: 0n };
   }
+  if (shares > U64_MAX || totalShares + shares > U64_MAX || managedLiquid + amount > U64_MAX) {
+    return { ok: false, errorCode: null, errorName: 'ArithmeticOverflow', shares: 0n };
+  }
   return {
     ok: true,
     shares,
@@ -978,6 +991,18 @@ export function previewWithdrawPayout(sharesToBurnRaw, vaultState, nowTs, { onch
       warnings,
     };
   }
+  if (payout > U64_MAX) {
+    return {
+      ok: false,
+      errorCode: null,
+      errorName: 'ArithmeticOverflow',
+      payout: 0n,
+      locked_yield_raw: lockedYield,
+      vested_assets_raw: vestedAssets,
+      remaining_shares: remainingShares,
+      warnings,
+    };
+  }
 
   const effectiveLiquid =
     onchainTokenBalRaw != null
@@ -1018,18 +1043,17 @@ export function computeMarketPayout(outcome, yesPoolRaw, noPoolRaw, yesStakeRaw,
   const yesStake = toBigU64(yesStakeRaw, 'yesStake');
   const noStake = toBigU64(noStakeRaw, 'noStake');
   const totalUserStake = yesStake + noStake;
+  if (totalUserStake > U64_MAX) throw new RangeError('ArithmeticOverflow: yesStake + noStake exceeds u64::MAX');
   const totalPool = yesPool + noPool;
 
-  if (outcome === MARKET_OUTCOME.INVALID) return totalUserStake;
-  if (outcome === MARKET_OUTCOME.YES) {
-    if (yesPool === 0n) return totalUserStake;
-    return (yesStake * totalPool) / yesPool;
-  }
-  if (outcome === MARKET_OUTCOME.NO) {
-    if (noPool === 0n) return totalUserStake;
-    return (noStake * totalPool) / noPool;
-  }
-  throw new Error(`Market outcome ${outcome} is not claimable (ERR_MARKET_NOT_RESOLVABLE 6029)`);
+  let payout;
+  if (outcome === MARKET_OUTCOME.INVALID) payout = totalUserStake;
+  else if (outcome === MARKET_OUTCOME.YES) payout = yesPool === 0n ? totalUserStake : (yesStake * totalPool) / yesPool;
+  else if (outcome === MARKET_OUTCOME.NO) payout = noPool === 0n ? totalUserStake : (noStake * totalPool) / noPool;
+  else throw new Error(`Market outcome ${outcome} is not claimable (ERR_MARKET_NOT_RESOLVABLE 6029)`);
+
+  if (payout > U64_MAX) throw new RangeError('ArithmeticOverflow: market payout exceeds u64::MAX');
+  return payout;
 }
 
 /** Computes pari-mutuel implied odds & winning/refund payout previews for a `BasisMarket`. */
@@ -1037,8 +1061,8 @@ export function previewMarketOddsAndPayout(marketState, positionState = null) {
   const yesPool = toBigU64(marketState.yes_pool, 'yes_pool');
   const noPool = toBigU64(marketState.no_pool, 'no_pool');
   const totalPool = yesPool + noPool;
-  const impliedYesProb = totalPool > 0n ? Number(yesPool) / Number(totalPool) : 0.5;
-  const impliedNoProb = totalPool > 0n ? Number(noPool) / Number(totalPool) : 0.5;
+  const impliedYesProb = totalPool > 0n ? Number((yesPool * 1_000_000n) / totalPool) / 1_000_000 : 0.5;
+  const impliedNoProb = totalPool > 0n ? Number((noPool * 1_000_000n) / totalPool) / 1_000_000 : 0.5;
 
   const out = {
     market_id: marketState.market_id,
@@ -1049,8 +1073,8 @@ export function previewMarketOddsAndPayout(marketState, positionState = null) {
     total_pool_raw: totalPool,
     implied_yes_prob: Number(impliedYesProb.toFixed(6)),
     implied_no_prob: Number(impliedNoProb.toFixed(6)),
-    yes_multiplier: yesPool > 0n ? Number((Number(totalPool) / Number(yesPool)).toFixed(4)) : null,
-    no_multiplier: noPool > 0n ? Number((Number(totalPool) / Number(noPool)).toFixed(4)) : null,
+    yes_multiplier: yesPool > 0n ? Number(((totalPool * 10_000n) / yesPool)) / 10_000 : null,
+    no_multiplier: noPool > 0n ? Number(((totalPool * 10_000n) / noPool)) / 10_000 : null,
     position_preview: null,
   };
 
@@ -1168,6 +1192,9 @@ export function validateExecutionIntentLocal(guardianState, intent, { nowTs, sig
   if (now <= 0n) return fail(ERRORS.ERR_INVALID_CLOCK, 'Invalid clock timestamp <= 0');
 
   const validUntil = toBigI64(intent.validUntilTs, 'validUntilTs');
+  if (now > I64_MAX - POLICY_BOUNDS.MAX_VALID_UNTIL_WINDOW_SECS) {
+    return { ok: false, errorCode: null, errorName: 'ArithmeticOverflow', reason: 'now_ts + 300 overflows i64' };
+  }
   if (validUntil < now || validUntil > now + POLICY_BOUNDS.MAX_VALID_UNTIL_WINDOW_SECS) {
     return fail(ERRORS.ERR_DEADLINE_OUT_OF_BOUNDS, 'valid_until_ts outside [now, now + 300]');
   }
@@ -1304,19 +1331,31 @@ export function planSolanaCarryExecution({
   venueBit = VENUE.PACIFICA,
   vaultAllocateRaw = null,
   vaultWithdrawShares = null,
+  onchainTokenBalRaw = null,
   validWindowSecs = 180,
   usesDurableNonce = false,
   broadcast = false,
   liveSpendUsd = 0,
 }) {
-  if (!DRY_RUN_ONLY || broadcast || Number(liveSpendUsd) > 0) {
+  const spendNum = Number(liveSpendUsd);
+  if (!DRY_RUN_ONLY || broadcast || !Number.isFinite(spendNum) || spendNum !== 0) {
     throw new Error(
       'DRY_RUN_ONLY guardrail violation: BasisGuard execution adapter forbids live mainnet signing/broadcasting ($0 spend invariant).',
     );
   }
 
+  let accountUsdBig;
+  if (typeof accountUsd === 'bigint') {
+    accountUsdBig = toBigU64(accountUsd, 'accountUsd');
+  } else {
+    const n = Number(accountUsd);
+    if (!Number.isFinite(n) || n < 0) throw new RangeError(`accountUsd must be a finite non-negative number, got: ${accountUsd}`);
+    accountUsdBig = toBigU64(BigInt(Math.floor(n)), 'accountUsd');
+  }
+
   const now = toBigI64(nowTs, 'nowTs');
-  const validUntilTs = now + BigInt(Math.max(1, Math.min(300, Math.floor(validWindowSecs))));
+  const winSecs = Number.isFinite(Number(validWindowSecs)) ? Math.max(1, Math.min(300, Math.floor(Number(validWindowSecs)))) : 180;
+  const validUntilTs = now + BigInt(winSecs);
 
   // Verify constitutional policy integrity on the decoded Guardian state
   const policyCheck =
@@ -1342,7 +1381,7 @@ export function planSolanaCarryExecution({
     basisBps,
     driftBps,
     perpLevBps,
-    accountUsd: BigInt(Math.floor(Number(accountUsd))),
+    accountUsd: accountUsdBig,
     mode,
   };
 
@@ -1357,11 +1396,12 @@ export function planSolanaCarryExecution({
     warnings.push('NON_SOLANA_NATIVE_VENUE: Solana-native execution prioritizes Pacifica (0 bridge fees); HL requires cross-chain Relay bridge.');
   }
 
-  const guardianPda = deriveGuardianPda(programId, guardianState.pda_seed_key || guardianState.admin);
+  const guardianSeed = guardianState.version === 1 ? PDA_SPEC.GUARDIAN_V1.seed : PDA_SPEC.GUARDIAN.seed;
+  const guardianPda = deriveGuardianPda(programId, guardianState.pda_seed_key || guardianState.admin, guardianSeed);
   const vaultPda = mint ? deriveVaultPda(programId, guardianPda.address, mint) : null;
 
   const instructions = [];
-  if (gateResult.ok) {
+  if (policyCheck.ok && gateResult.ok) {
     const ix06 = encodeValidateExecutionIntent(intentPayload);
     instructions.push({
       tag: '0x06',
@@ -1377,52 +1417,81 @@ export function planSolanaCarryExecution({
     });
   }
 
-  let vaultCheck = null;
-  if (vaultState && vaultAllocateRaw != null && mode === INTENT_MODE.OPEN) {
+  const vaultChecks = [];
+  if (vaultState && vaultAllocateRaw != null) {
     const allocAmt = toBigU64(vaultAllocateRaw, 'vaultAllocateRaw');
-    const capOk = vaultState.allocated_raw + allocAmt <= vaultState.max_allocation_raw;
-    const liqOk = allocAmt <= vaultState.managed_liquid_raw;
-    vaultCheck = {
-      action: 'VAULT_ALLOCATE',
-      ok: gateResult.ok && capOk && liqOk && allocAmt > 0n,
-      errorCode:
-        allocAmt === 0n
-          ? ERRORS.ERR_ZERO_AMOUNT
-          : !gateResult.ok
-            ? gateResult.errorCode
-            : !capOk
-              ? ERRORS.ERR_ALLOCATION_CAP_EXCEEDED
-              : !liqOk
-                ? ERRORS.ERR_INSUFFICIENT_LIQUIDITY
-                : null,
-    };
-    if (vaultCheck.ok) {
-      const ix12 = encodeVaultAllocate({
-        validUntilTs,
-        amountRaw: allocAmt,
-        venueBit,
-        spreadBps,
-        basisBps,
-        driftBps,
-        perpLevBps,
-        accountUsd: intentPayload.accountUsd,
+    if (mode !== INTENT_MODE.OPEN) {
+      vaultChecks.push({
+        action: 'VAULT_ALLOCATE',
+        ok: false,
+        errorCode: ERRORS.ERR_POLICY_OUT_OF_BOUNDS,
+        errorName: 'ERR_POLICY_OUT_OF_BOUNDS',
+        reason: 'VaultAllocate (0x12) requires OPEN mode (shared validate_open_gate) and is forbidden in REDUCE_ONLY mode',
       });
-      instructions.push({
-        tag: '0x12',
-        name: 'VaultAllocate',
-        program_id: programId,
-        vault_pda: vaultPda?.address || null,
-        wire_len: ix12.length,
-        wire_hex: Buffer.from(ix12).toString('hex'),
-      });
+    } else {
+      const curAlloc = toBigU64(vaultState.allocated_raw, 'allocated_raw');
+      const maxAlloc = toBigU64(vaultState.max_allocation_raw, 'max_allocation_raw');
+      const managedLiq = toBigU64(vaultState.managed_liquid_raw, 'managed_liquid_raw');
+      const effectiveLiq =
+        onchainTokenBalRaw != null
+          ? toBigU64(onchainTokenBalRaw, 'onchainTokenBalRaw') < managedLiq
+            ? toBigU64(onchainTokenBalRaw, 'onchainTokenBalRaw')
+            : managedLiq
+          : managedLiq;
+      const newAlloc = curAlloc + allocAmt;
+      const overflow = newAlloc > U64_MAX;
+      const capOk = !overflow && newAlloc <= maxAlloc;
+      const liqOk = allocAmt <= effectiveLiq;
+      const allocOk = policyCheck.ok && gateResult.ok && capOk && liqOk && allocAmt > 0n;
+      const allocCheck = {
+        action: 'VAULT_ALLOCATE',
+        ok: allocOk,
+        errorCode:
+          allocAmt === 0n
+            ? ERRORS.ERR_ZERO_AMOUNT
+            : !policyCheck.ok
+              ? policyCheck.errorCode
+              : !gateResult.ok
+                ? gateResult.errorCode
+                : overflow
+                  ? null
+                  : !capOk
+                    ? ERRORS.ERR_ALLOCATION_CAP_EXCEEDED
+                    : !liqOk
+                      ? ERRORS.ERR_INSUFFICIENT_LIQUIDITY
+                      : null,
+        ...(overflow ? { errorName: 'ArithmeticOverflow' } : {}),
+      };
+      vaultChecks.push(allocCheck);
+      if (allocCheck.ok) {
+        const ix12 = encodeVaultAllocate({
+          validUntilTs,
+          amountRaw: allocAmt,
+          venueBit,
+          spreadBps,
+          basisBps,
+          driftBps,
+          perpLevBps,
+          accountUsd: intentPayload.accountUsd,
+        });
+        instructions.push({
+          tag: '0x12',
+          name: 'VaultAllocate',
+          program_id: programId,
+          vault_pda: vaultPda?.address || null,
+          wire_len: ix12.length,
+          wire_hex: Buffer.from(ix12).toString('hex'),
+        });
+      }
     }
   }
 
   if (vaultState && vaultWithdrawShares != null) {
-    const wdPreview = previewWithdrawPayout(vaultWithdrawShares, vaultState, now);
+    const wdPreview = previewWithdrawPayout(vaultWithdrawShares, vaultState, now, { onchainTokenBalRaw });
     warnings.push(...wdPreview.warnings);
-    vaultCheck = { action: 'VAULT_WITHDRAW', ...wdPreview };
-    if (wdPreview.ok) {
+    const wdCheck = { action: 'VAULT_WITHDRAW', ...wdPreview };
+    vaultChecks.push(wdCheck);
+    if (policyCheck.ok && gateResult.ok && wdPreview.ok) {
       const ix14 = encodeVaultWithdraw({ validUntilTs, sharesToBurn: vaultWithdrawShares });
       instructions.push({
         tag: '0x14',
@@ -1435,17 +1504,31 @@ export function planSolanaCarryExecution({
     }
   }
 
-  const acctNum = Number(accountUsd);
+  const allVaultChecksOk = vaultChecks.every((vc) => vc.ok);
+  const vaultCheck =
+    vaultChecks.length === 0
+      ? null
+      : vaultChecks.length === 1
+        ? vaultChecks[0]
+        : {
+            action: 'VAULT_COMBINED',
+            ok: allVaultChecksOk,
+            errorCode: (vaultChecks.find((vc) => !vc.ok) || {}).errorCode ?? null,
+            checks: vaultChecks,
+          };
+
+  const acctNum = Number(accountUsdBig);
   const spotLegUsd = Number((acctNum * spotWeight).toFixed(2));
   const perpMarginUsd = Number((acctNum * (1 - spotWeight)).toFixed(2));
 
   return {
     dry_run_only: DRY_RUN_ONLY,
     mainnet_spend_usd: 0,
-    approved: Boolean(policyCheck.ok && gateResult.ok && (!vaultCheck || vaultCheck.ok)),
+    approved: Boolean(policyCheck.ok && gateResult.ok && allVaultChecksOk),
     policy_check: policyCheck,
     guardian_gate: gateResult,
     vault_check: vaultCheck,
+    vault_checks: vaultChecks,
     solana_native_legs: {
       venue: venueBit === VENUE.PACIFICA ? 'PACIFICA_SOLANA_NATIVE' : 'CROSS_CHAIN_BENCHMARK',
       mode: mode === INTENT_MODE.REDUCE_ONLY ? 'REDUCE_ONLY' : 'OPEN',

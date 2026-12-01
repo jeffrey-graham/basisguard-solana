@@ -811,6 +811,81 @@ test('execution_adapter.mjs enforces DRY_RUN_ONLY, decodes all 5 v2 PDAs, checks
     () => planSolanaCarryExecution({ programId: prog, guardianState: gState, signer: operator, nowTs, accountUsd: 10_000, spreadBps: 2, basisBps: -5, liveSpendUsd: 1 }),
     /DRY_RUN_ONLY/i,
   );
+  assert.throws(
+    () => planSolanaCarryExecution({ programId: prog, guardianState: gState, signer: operator, nowTs, accountUsd: 10_000, spreadBps: 2, basisBps: -5, liveSpendUsd: Number.NaN }),
+    /DRY_RUN_ONLY/i,
+  );
+  assert.throws(
+    () => planSolanaCarryExecution({ programId: prog, guardianState: gState, signer: operator, nowTs, accountUsd: 10_000, spreadBps: 2, basisBps: -5, liveSpendUsd: -5 }),
+    /DRY_RUN_ONLY/i,
+  );
+  assert.throws(
+    () => encodeProposePolicyChange({ validUntilTs: nowTs + 60n, newOperator: operator, unpauseOnExecute: 2 }),
+    RangeError,
+  );
+  // BGG1 decode rejects corrupt version != 1 and normalizes pending_admin to null
+  const badV1 = Buffer.alloc(PDA_SPEC.GUARDIAN_V1.len);
+  badV1.write('BGG1', 0, 'ascii');
+  badV1.writeUInt8(99, 4);
+  assert.throws(() => decodeGuardianState(badV1, { allowV1: true }), /Invalid BGG1/i);
+  badV1.writeUInt8(1, 4);
+  assert.equal(decodeGuardianState(badV1, { allowV1: true }).pending_admin, null);
+
+  // Corrupted guardian policy (policyCheck.ok === false) must never emit instructions
+  const badPolPlan = planSolanaCarryExecution({
+    programId: prog,
+    guardianState: { ...gState, min_account_usd: 100n },
+    signer: operator,
+    nowTs,
+    accountUsd: 10_000,
+    spreadBps: 2,
+    basisBps: -5,
+  });
+  assert.equal(badPolPlan.approved, false);
+  assert.equal(badPolPlan.policy_check.ok, false);
+  assert.equal(badPolPlan.instructions.length, 0);
+
+  // Failed VaultAllocate must NOT be masked when VaultWithdraw is simultaneously passed
+  const bothPlan = planSolanaCarryExecution({
+    programId: prog,
+    guardianState: gState,
+    vaultState: vState,
+    mint,
+    signer: operator,
+    nowTs: nowTs + 10n,
+    accountUsd: 10_000,
+    spreadBps: 2,
+    basisBps: -5,
+    vaultAllocateRaw: 999_000_000n, // exceeds max_allocation_raw (50M)
+    vaultWithdrawShares: 1_000_000_000n, // valid partial withdrawal
+  });
+  assert.equal(bothPlan.approved, false);
+  assert.equal(bothPlan.vault_check.ok, false);
+  assert.equal(bothPlan.vault_checks.length, 2);
+  assert.equal(bothPlan.vault_checks[0].errorCode, ERRORS.ERR_ALLOCATION_CAP_EXCEEDED);
+
+  // VaultAllocate in REDUCE_ONLY mode must fail fail-closed
+  const roAllocPlan = planSolanaCarryExecution({
+    programId: prog,
+    guardianState: gState,
+    vaultState: vState,
+    mint,
+    signer: operator,
+    nowTs,
+    accountUsd: 10_000,
+    spreadBps: 2,
+    basisBps: -5,
+    mode: INTENT_MODE.REDUCE_ONLY,
+    vaultAllocateRaw: 1_000_000n,
+  });
+  assert.equal(roAllocPlan.approved, false);
+  assert.equal(roAllocPlan.vault_check.ok, false);
+
+  // u64::MAX overflow guard in previewDepositShares
+  const ovDep = previewDepositShares((1n << 64n) - 1n, { ...vState, managed_liquid_raw: 0n, allocated_raw: 0n, total_shares: 0n });
+  assert.equal(ovDep.ok, false);
+  assert.equal(ovDep.errorName, 'ArithmeticOverflow');
+
   const plan = planSolanaCarryExecution({
     programId: prog,
     guardianState: gState,
@@ -976,7 +1051,14 @@ prior = {
     "deployment": {"deploy_tx": "SigDep", "deploy_slot": 123, "deploy_compute_units": 2970, "buffer_account": "Buf1", "buffer_init_tx": "SigBuf"},
     "verification": {
         "transactions": {"initialize": {"signature": "SigInit"}, "publish_regime_checkpoint": {"signature": "SigCp"}, "validate_execution_intent_pass": {"signature": "SigVal"}},
-        "live_svm_security_proofs": {"durable_nonce_advance_nonce_rejection": {"nonce_create_tx": "SigNonce"}},
+        "vault_pda": "VaultPda1",
+        "market_pda": "MarketPda1",
+        "decoded_vault_pda_state": {"magic": "BGV2"},
+        "decoded_market_pda_state": {"magic": "BGM2"},
+        "live_svm_security_proofs": {
+            "durable_nonce_advance_nonce_rejection": {"nonce_create_tx": "SigNonce"},
+            "vault_allocate_vacuum_spread_rejection": {"rejected_as_expected": True},
+        },
     },
 }
 m_dep, m_ver = dv.merge_prior_devnet_metadata(
@@ -987,7 +1069,20 @@ m_dep, m_ver = dv.merge_prior_devnet_metadata(
 )
 assert m_dep["deploy_tx"] == "SigDep"
 assert m_ver["transactions"]["initialize"]["signature"] == "SigInit"
+assert m_ver["vault_pda"] == "VaultPda1"
+assert m_ver["market_pda"] == "MarketPda1"
+assert m_ver["decoded_vault_pda_state"]["magic"] == "BGV2"
 assert m_ver["live_svm_security_proofs"]["durable_nonce_advance_nonce_rejection"]["nonce_create_tx"] == "SigNonce"
+assert m_ver["live_svm_security_proofs"]["vault_allocate_vacuum_spread_rejection"]["rejected_as_expected"] is True
+
+bad_bgg1 = bytearray(256)
+bad_bgg1[0:4] = b"BGG1"
+bad_bgg1[4] = 99
+try:
+    dv.decode_guardian_state(bytes(bad_bgg1), allow_v1=True)
+    raise AssertionError("Should have rejected BGG1 version 99")
+except ValueError:
+    pass
 print("PY_GUARD_OK")
 `;
   const guardOut = execFileSync('python3', ['-c', pyGuardCheck], { encoding: 'utf8' });
@@ -1017,8 +1112,9 @@ test('index.html has zero .innerHTML, zero asymptote extrapolations, <=48 SVGs, 
   assert.ok(jsMatch, 'Missing inline dashboard script');
   assert.doesNotThrow(() => new Function(jsMatch[1]), 'Inline dashboard JS has syntax errors');
 
-  // Verify interactive v2 controls & preserved responsive CSS rules
+  // Verify interactive v2 controls, PublicNode <=10-account chunking & preserved responsive CSS rules
   assert.ok(html.includes('id="btn-refresh-mainnet"'), 'Missing live 13-account Mainnet refresh button');
+  assert.ok(html.includes('MAX_ACCTS_PER_CALL = 8'), 'Mainnet browser refresh must chunk <=10 accounts per getMultipleAccounts call for PublicNode CORS');
   assert.ok(html.includes('id="btn-fetch-devnet-pdas"'), 'Missing Live Devnet PDA Explorer button');
   assert.ok(html.includes('id="sim-buttons"'), 'Missing walletless 6-button attack simulator');
   assert.ok(html.includes('data-size="50000"'), 'Missing $50,000 preset button');

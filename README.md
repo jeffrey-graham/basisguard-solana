@@ -50,7 +50,7 @@ For judges evaluating what was built during the sprint window on top of our pre-
 │  • src/stage2_carry_shadow.mjs (24h)  │                     │  • Live Devnet PDA Explorer           │
 │  • src/execution_adapter.mjs (DRY_RUN)│                     │  • Walletless 6-Btn SVM Simulator     │
 └──────────────────┬────────────────────┘                     └───────────────────┬───────────────────┘
-                   │ Exact 21-Ix Binary ABI (`0x00..=0x23`, 0x00-verified)        │
+                   │ Exact 21-Ix Binary ABI (`0x00..=0x23`, Rust/Py/JS verified)  │
                    ▼                                                              ▼
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │        BasisGuard v2 Solana SBFv3 Program (`132,880 B` thin-LTO, `23/23` Locked Rust Tests)         │

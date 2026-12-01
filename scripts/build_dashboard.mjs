@@ -273,7 +273,7 @@ export function renderBasisGuardHtml(payload) {
   <div class="sec-head">
     <h2>1. Live Solana Mainnet Solvency &amp; Venue Trap Traffic Lights (13 Accounts, Atomic Slot)</h2>
     <div class="pill-row">
-      <button class="btn action" id="btn-refresh-mainnet" type="button">Refresh Live Mainnet (13 Accounts, 1 RPC Call)</button>
+      <button class="btn action" id="btn-refresh-mainnet" type="button">Refresh Live Mainnet (13 Accounts, Live RPC)</button>
       <span class="pill" id="mainnet-refresh-status">Embedded Verified Snapshot</span>
     </div>
   </div>
@@ -597,16 +597,20 @@ export function renderBasisGuardHtml(payload) {
     return node;
   }
 
-  async function rpcPostWithFailover(rpcs, method, params) {
+  async function rpcPostWithFailover(rpcs, method, params, timeoutMs = 12_000) {
     const errs = [];
     for (let i = 0; i < rpcs.length; i++) {
       const url = rpcs[i];
       try {
-        const res = await fetch(url, {
+        const fetchOpts = {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
-        });
+        };
+        if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+          fetchOpts.signal = AbortSignal.timeout(timeoutMs);
+        }
+        const res = await fetch(url, fetchOpts);
         if (!res.ok) throw new Error('HTTP ' + res.status);
         const body = await res.json();
         if (body.error) throw new Error(body.error.message || JSON.stringify(body.error));
@@ -871,16 +875,26 @@ export function renderBasisGuardHtml(payload) {
     const st = document.getElementById('mainnet-refresh-status');
     btn.disabled = true;
     st.className = 'pill amber';
-    st.textContent = 'Querying 13 Mainnet accounts atomically...';
+    st.textContent = 'Querying 13 Mainnet accounts via live CORS RPC...';
     try {
-      const pubkeys = MAINNET_ACCOUNTS.map((x) => x[1]);
-      const [acctRes, perfRes, epRes] = await Promise.all([
-        rpcPostWithFailover(MAINNET_RPCS, 'getMultipleAccounts', [pubkeys, { encoding: 'base64', commitment: 'confirmed' }]),
+      // PublicNode CORS RPC enforces a hard max of 10 accounts per getMultipleAccounts call (HTTP 403 > 10),
+      // while api.mainnet-beta.solana.com rejects browser Origin headers (HTTP 403).
+      // Splitting 13 accounts into two parallel <=10-account chunks (8 + 5) works cleanly in every browser
+      // and reports exact measured slot_skew_slots = Math.abs(slotA - slotB).
+      const MAX_ACCTS_PER_CALL = 8;
+      const chunkA = MAINNET_ACCOUNTS.slice(0, MAX_ACCTS_PER_CALL);
+      const chunkB = MAINNET_ACCOUNTS.slice(MAX_ACCTS_PER_CALL);
+      const [resA, resB, perfRes, epRes] = await Promise.all([
+        rpcPostWithFailover(MAINNET_RPCS, 'getMultipleAccounts', [chunkA.map((x) => x[1]), { encoding: 'base64', commitment: 'confirmed' }]),
+        rpcPostWithFailover(MAINNET_RPCS, 'getMultipleAccounts', [chunkB.map((x) => x[1]), { encoding: 'base64', commitment: 'confirmed' }]),
         rpcPostWithFailover(MAINNET_RPCS, 'getRecentPerformanceSamples', [20]),
         rpcPostWithFailover(MAINNET_RPCS, 'getEpochInfo', []),
       ]);
-      const slot = Number(acctRes.result?.context?.slot || 0);
-      const vals = acctRes.result?.value || [];
+      const slotA = Number(resA.result?.context?.slot || 0);
+      const slotB = Number(resB.result?.context?.slot || 0);
+      const slot = Math.max(slotA, slotB);
+      const slotSkew = slotA > 0 && slotB > 0 ? Math.abs(slotA - slotB) : 0;
+      const vals = [...(resA.result?.value || []), ...(resB.result?.value || [])];
       if (vals.length !== MAINNET_ACCOUNTS.length) throw new Error('Incomplete account batch');
       const map = Object.create(null);
       for (let i = 0; i < MAINNET_ACCOUNTS.length; i++) {
@@ -917,13 +931,17 @@ export function renderBasisGuardHtml(payload) {
       const jEp = Number(readU64(jDv, 274));
       const jPrevSup = Number(readU64(jDv, 419));
       const jPrevLam = Number(readU64(jDv, 427));
+      if (!(jSup > 0) || !(jPrevSup > 0)) throw new Error('Invalid Jito StakePool zero supply');
       const curRate = jTotLam / jSup;
       const prevRate = jPrevLam / jPrevSup;
       const g = curRate / prevRate - 1;
       const jLiveApy = Number(((Math.pow(1 + g, epPerYr) - 1) * 100).toFixed(4));
       const jRefApy = Number(((Math.pow(1 + g, 340.69) - 1) * 100).toFixed(4));
 
-      // Pacifica Squads PoR (priced directly via Kamino SOL reserve market_price_usd!)
+      // Pacifica Squads PoR (165B SPL Token accounts + native SOL vaults priced via Kamino SOL reserve market_price_usd!)
+      if (map.pac_hot_usdc.u8.length < 165 || map.pac_cold_usdc.u8.length < 165) {
+        throw new Error('Pacifica SPL Token account too short');
+      }
       const hotDv = new DataView(map.pac_hot_usdc.u8.buffer, map.pac_hot_usdc.u8.byteOffset, map.pac_hot_usdc.u8.byteLength);
       const coldDv = new DataView(map.pac_cold_usdc.u8.buffer, map.pac_cold_usdc.u8.byteOffset, map.pac_cold_usdc.u8.byteLength);
       const hotUsdc = Number(readU64(hotDv, 64)) / 1e6;
@@ -937,21 +955,26 @@ export function renderBasisGuardHtml(payload) {
       const jcU8 = map.jup_usdc.u8;
       if (jcU8.length < 2000 || u8ToHex(jcU8.subarray(0, 8)) !== '01b830515d833f91') throw new Error('Jupiter Custody disc mismatch');
       const jcDv = new DataView(jcU8.buffer, jcU8.byteOffset, jcU8.byteLength);
-      const jcOwned = Number(readU64(jcDv, 222)) / 1e6;
-      const jcLocked = Number(readU64(jcDv, 230)) / 1e6;
+      const jcScale = 10 ** jcU8[104];
+      const jcOwned = Number(readU64(jcDv, 222)) / jcScale;
+      const jcLocked = Number(readU64(jcDv, 230)) / jcScale;
       const jcMinDbps = Number(readU64(jcDv, 932));
       const jcMinApr = Number(((jcMinDbps / 1e9) * 8760 * 100).toFixed(4));
 
-      // Legacy Drift PerpMarket[0] (1,216B) & State (992B)
+      // Legacy Drift PerpMarket[0] (1,216B) & State (992B) — matches basisguard_onchain_oracle.mjs bit-for-bit
       const dmU8 = map.drift_perp0.u8;
       const dsU8 = map.drift_state.u8;
+      if (dmU8.length < 1216 || dsU8.length < 992) throw new Error('Drift account too short');
       if (u8ToHex(dmU8.subarray(0, 8)) !== '0adf0c2c6bf537f7' || u8ToHex(dsU8.subarray(0, 8)) !== 'd8926b5e684bb6b1') {
         throw new Error('Drift disc mismatch');
       }
       const dmDv = new DataView(dmU8.buffer, dmU8.byteOffset, dmU8.byteLength);
       const dmOracleTs = Number(readI64(dmDv, 112));
       const dmFundTs = Number(readI64(dmDv, 792));
-      const frozenDays = Number((Math.max(0, (Date.now() / 1000 - Math.max(dmOracleTs, dmFundTs)) / 86400)).toFixed(2));
+      const dmMarkTs = Number(readI64(dmDv, 864));
+      const dmTradeTs = Number(readI64(dmDv, 888));
+      const latestDriftTs = Math.max(dmOracleTs, dmFundTs, dmMarkTs, dmTradeTs);
+      const frozenDays = Number((Math.max(0, (Date.now() / 1000 - latestDriftTs) / 86400)).toFixed(2));
       const exByte = dsU8[970];
       const pauseBits = [];
       ['DEPOSIT_PAUSED', 'WITHDRAW_PAUSED', 'AMM_PAUSED', 'FILL_PAUSED', 'LIQ_PAUSED', 'FUNDING_PAUSED', 'SETTLE_PNL_PAUSED', 'AMM_IMMEDIATE_FILL_PAUSED'].forEach((nm, bit) => {
@@ -964,10 +987,12 @@ export function renderBasisGuardHtml(payload) {
         ...SNAP,
         captured_at_utc: new Date().toISOString(),
         atomic_slot: slot,
-        slot_skew_slots: 0,
+        slot_skew_slots: slotSkew,
         decode_error_count: 0,
         traffic_lights: {
           ...SNAP.traffic_lights,
+          kamino_usdc_hurdle: { status: kUsdc.supply_apy_pct > 0 ? 'GREEN' : 'WARN', headline: kUsdc.supply_apy_pct.toFixed(2) + '% Live Supply' },
+          jitosol_staking_leg: { status: jLiveApy > 0 ? 'GREEN' : 'WARN', headline: jLiveApy.toFixed(2) + '% Live APY' },
           pacifica_squads_por: { status: pacTvl >= 5_000_000 ? 'GREEN' : 'RED', headline: '$' + (pacTvl / 1e6).toFixed(2) + 'M Live RPC PoR' },
           jupiter_perps_short_trap: { status: jcMinApr >= 3.0 ? 'RED' : 'WARN', headline: 'TRAP: -' + jcMinApr.toFixed(2) + '% APR' },
           drift_legacy_freeze: { status: frozenDays > 1 || exByte !== 0 ? 'RED' : 'GREEN', headline: 'FROZEN ' + frozenDays + 'd' },
@@ -1032,9 +1057,9 @@ export function renderBasisGuardHtml(payload) {
       renderTrafficLights();
       renderCalculator();
       document.getElementById('footer-left').textContent =
-        'LIVE Browser Mainnet RPC: ' + SNAP.captured_at_utc + ' (slot ' + slot + ' via ' + acctRes.rpc + ') | Benchmark: ' + BENCH.generated_at_utc;
+        'LIVE Browser Mainnet RPC: ' + SNAP.captured_at_utc + ' (slot ' + slot + ', skew ' + slotSkew + ' via ' + resA.rpc + ') | Benchmark: ' + BENCH.generated_at_utc;
       st.className = 'pill green';
-      st.textContent = 'LIVE Slot ' + slot + ' via ' + acctRes.rpc + ' (0 errors)';
+      st.textContent = 'LIVE Slot ' + slot + ' (skew ' + slotSkew + ') via ' + resA.rpc + ' (0 errors)';
     } catch (err) {
       st.className = 'pill red';
       st.textContent = 'RPC Refresh Failed: ' + err.message;
@@ -1305,14 +1330,16 @@ export function renderBasisGuardHtml(payload) {
           const cpProb = gDv.getUint16(200, true);
           const intents = readU64(gDv, 224);
           const roIntents = readU64(gDv, 232);
+          const cpAgeStr = cpTs > 0n ? (devnetTs - cpTs) + 's/' + maxAge + 's' : 'none/' + maxAge + 's';
           rows.push(['Guardian PDA (BGG2 320B v' + ver + ')', 'paused=' + paused + ' | minUsd=$' + minUsd + ' | spread<=' + maxSp + 'bps | |basis|<=' + maxBas + 'bps']);
-          rows.push(['BGG2 Checkpoint & Counters', 'prob=' + (cpProb / 100).toFixed(2) + '% (min ' + (minProb / 100).toFixed(0) + '%, age ' + (devnetTs - cpTs) + 's/' + maxAge + 's) | OPEN=' + intents + ' | RO=' + roIntents]);
+          rows.push(['BGG2 Checkpoint & Counters', 'prob=' + (cpProb / 100).toFixed(2) + '% (min ' + (minProb / 100).toFixed(0) + '%, age ' + cpAgeStr + ') | OPEN=' + intents + ' | RO=' + roIntents]);
         } else {
           const cpTs = readI64(gDv, 176);
           const cpProb = gDv.getUint16(184, true);
           const intents = readU64(gDv, 204);
+          const cpAgeStr = cpTs > 0n ? (devnetTs - cpTs) + 's' : 'none';
           rows.push(['Guardian PDA (' + magic + ' ' + gU8.length + 'B v' + ver + ' fallback)', 'paused=' + paused + ' | minUsd=$' + minUsd + ' | spread<=' + maxSp + 'bps | |basis|<=' + maxBas + 'bps']);
-          rows.push(['Checkpoint & Intents', 'prob=' + (cpProb / 100).toFixed(2) + '% (age ' + (devnetTs - cpTs) + 's) | validated_intents=' + intents]);
+          rows.push(['Checkpoint & Intents', 'prob=' + (cpProb / 100).toFixed(2) + '% (age ' + cpAgeStr + ') | validated_intents=' + intents]);
         }
       } else {
         rows.push(['Guardian PDA', 'Not initialized on Devnet']);
@@ -1503,6 +1530,7 @@ export function renderBasisGuardHtml(payload) {
       let ixs = [];
       let bh = latestBh;
       let expectedLabel = '';
+      let expectedCode = null;
       let wireHex = '';
 
       if (scenario === 'nonce') {
@@ -1516,31 +1544,37 @@ export function renderBasisGuardHtml(payload) {
         ];
         bh = nonceBh;
         expectedLabel = 'Custom(6003) ERR_DURABLE_NONCE_FORBIDDEN';
+        expectedCode = 6003;
       } else if (scenario === 'vacuum') {
         const valData = encodeIx06(validUntil, 1, 1034, 0, 10000, 23300, 10000, 0, isV2Live);
         wireHex = u8ToHex(valData);
         ixs = [cpIx, { prog: progId, metas: gMetas, data: valData }];
         expectedLabel = 'Custom(6014) ERR_SPREAD_EXCEEDS_CAP';
+        expectedCode = 6014;
       } else if (scenario === 'drift') {
         const valData = encodeIx06(validUntil, 4, 2, 0, 10000, 23300, 10000, 0, isV2Live);
         wireHex = u8ToHex(valData);
         ixs = [{ prog: progId, metas: gMetas, data: valData }];
         expectedLabel = 'Custom(6012) ERR_VENUE_HARD_BLOCKED';
+        expectedCode = 6012;
       } else if (scenario === 'floor') {
         const valData = encodeIx06(validUntil, 1, 2, 0, 10000, 23300, 500, 0, isV2Live);
         wireHex = u8ToHex(valData);
         ixs = [cpIx, { prog: progId, metas: gMetas, data: valData }];
         expectedLabel = 'Custom(6018) ERR_ACCOUNT_BELOW_MIN_USD';
+        expectedCode = 6018;
       } else if (scenario === 'pause_open') {
         const valData = encodeIx06(validUntil, 1, 2, -5, 10200, 23300, 10000, 0, isV2Live);
         wireHex = u8ToHex(valData);
         ixs = [pauseIx, { prog: progId, metas: gMetas, data: valData }];
         expectedLabel = 'Custom(6007) ERR_GUARDIAN_PAUSED';
+        expectedCode = 6007;
       } else {
         const valData = encodeIx06(validUntil, 1, 1034, -80, 11500, 40000, 500, 1, true);
         wireHex = u8ToHex(valData);
         ixs = [pauseIx, { prog: progId, metas: gMetas, data: valData }];
         expectedLabel = 'PASS (err: null) — REDUCE_ONLY Unwind Permitted';
+        expectedCode = null;
       }
 
       const txBytes = buildUnsignedSimTx(authority, ixs, bh);
@@ -1549,13 +1583,21 @@ export function renderBasisGuardHtml(payload) {
         { encoding: 'base64', sigVerify: false, replaceRecentBlockhash: false, commitment: 'confirmed' },
       ]);
       const val = simRes.result.value;
+      const actualCode = Array.isArray(val.err?.InstructionError) && typeof val.err.InstructionError[1] === 'object'
+        ? val.err.InstructionError[1]?.Custom ?? null
+        : null;
+      const matched = expectedCode === null ? val.err === null : actualCode === expectedCode;
       const rows = [
-        ['Execution Mode', 'LIVE DEVNET SVM simulateTransaction (sigVerify: false, 0 SOL)'],
-        ['Target Program / Wire Hex', shortAddr(progId) + ' | ' + wireHex.slice(0, 32) + '... (' + (wireHex.length / 2) + 'B)'],
-        ['Expected Guardrail Outcome', expectedLabel],
-        ['Actual Live Devnet SVM Result', JSON.stringify(val.err) + ' | CU=' + (val.unitsConsumed ?? 'n/a')],
+        ['Execution Mode', 'LIVE DEVNET SVM simulateTransaction (sigVerify: false, 0 SOL)', ''],
+        ['Target Program / Wire Hex', shortAddr(progId) + ' | ' + wireHex.slice(0, 32) + '... (' + (wireHex.length / 2) + 'B)', ''],
+        ['Expected Guardrail Outcome', expectedLabel, ''],
+        [
+          'Actual Live Devnet SVM Result',
+          (matched ? 'VERIFIED: ' : 'UNEXPECTED: ') + JSON.stringify(val.err) + ' | CU=' + (val.unitsConsumed ?? 'n/a'),
+          matched ? 'pos' : 'neg',
+        ],
       ];
-      rows.forEach((r) => kvBox.appendChild(el('div', { className: 'kv' }, [el('span', { textContent: r[0] }), el('b', { textContent: r[1] })])));
+      rows.forEach((r) => kvBox.appendChild(el('div', { className: 'kv' }, [el('span', { textContent: r[0] }), el('b', { className: r[2], textContent: r[1] })])));
       logPre.textContent = (val.logs && val.logs.length ? val.logs.join('\\n') : JSON.stringify(val, null, 2));
     } catch (err) {
       kvBox.appendChild(el('div', { className: 'kv' }, [el('span', { textContent: 'Simulation Status' }), el('b', { className: 'neg', textContent: 'RPC Error: ' + err.message })]));
