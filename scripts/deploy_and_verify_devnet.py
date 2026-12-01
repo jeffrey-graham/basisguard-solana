@@ -2615,7 +2615,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument(
         "--dry-run-abi-check",
         action="store_true",
-        help="100% offline zero-SOL check of all 21 v2 instruction payloads, 5 PDAs, 5 binary decoders & 20 proof specs.",
+        help="Offline zero-SOL check of all 21 v2 instruction payloads, 5 PDAs, 5 binary decoders & 20 proof specs.",
     )
     args = parser.parse_args(argv)
 
