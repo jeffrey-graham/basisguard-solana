@@ -664,6 +664,8 @@ export function renderBasisGuardHtml(payload) {
     const navLinks = [
       { href: 'https://github.com/jeffrey-graham/basisguard-solana', label: 'GitHub Repo ↗', cls: 'pill blue' },
       { href: DEVNET && DEVNET.program_explorer_url ? DEVNET.program_explorer_url : 'https://explorer.solana.com/?cluster=devnet', label: 'Devnet Program ↗', cls: 'pill purple' },
+      { href: './pitch.html', label: 'Pitch Video (<=3m) ↗', cls: 'pill green' },
+      { href: './technical.html', label: 'Tech Walkthrough (<=5m) ↗', cls: 'pill amber' },
     ];
     navLinks.forEach((l) => {
       row.appendChild(el('a', { href: l.href, target: '_blank', rel: 'noopener noreferrer', className: l.cls, textContent: l.label }));

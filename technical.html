@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BasisGuard v2 — Technical Walkthrough (4:31) | Solana Perps &amp; Prediction Markets Sprint</title>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #121826;
+      --panel-2: #171f31;
+      --border: #253049;
+      --text: #e6edf7;
+      --muted: #8fa3bf;
+      --green: #22c55e;
+      --green-bg: rgba(34, 197, 94, 0.12);
+      --amber: #f59e0b;
+      --amber-bg: rgba(245, 158, 11, 0.14);
+      --blue: #38bdf8;
+      --purple: #a78bfa;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 24px; background: var(--bg); color: var(--text);
+      font-family: var(--sans); line-height: 1.5;
+    }
+    .wrap { max-width: 1180px; margin: 0 auto; }
+    a { color: var(--blue); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start;
+      gap: 14px; border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 20px;
+    }
+    h1 { margin: 0 0 6px; font-size: 1.5rem; letter-spacing: -0.02em; }
+    .subtitle { color: var(--muted); font-size: 0.9rem; margin: 0; max-width: 760px; }
+    .pill-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+    .pill {
+      font-family: var(--mono); font-size: 0.78rem; padding: 5px 11px;
+      border-radius: 999px; border: 1px solid var(--border); background: var(--panel);
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .pill.green { color: var(--green); border-color: rgba(34,197,94,0.42); background: var(--green-bg); }
+    .pill.blue { color: var(--blue); border-color: rgba(56,189,248,0.42); background: rgba(56,189,248,0.12); }
+    .pill.purple { color: var(--purple); border-color: rgba(167,139,250,0.42); background: rgba(167,139,250,0.12); }
+    .pill.amber { color: var(--amber); border-color: rgba(245,158,11,0.42); background: var(--amber-bg); }
+    .player-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+      padding: 16px; margin-bottom: 18px;
+    }
+    video {
+      width: 100%; aspect-ratio: 16 / 9; display: block; border-radius: 10px;
+      background: #05080f; border: 1px solid var(--border);
+    }
+    .player-meta {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 10px; margin-top: 12px; font-family: var(--mono); font-size: 0.78rem; color: var(--muted);
+    }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr)); gap: 16px; }
+    .card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 16px;
+    }
+    .card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 12px; }
+    h2 { margin: 0; font-size: 1.02rem; color: #f1f5f9; }
+    .chap-list { display: grid; grid-template-columns: 1fr; gap: 8px; }
+    .chap-btn {
+      display: flex; align-items: flex-start; gap: 12px; width: 100%; text-align: left;
+      background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+      border-radius: 9px; padding: 10px 12px; cursor: pointer; font-family: var(--sans);
+    }
+    .chap-btn:hover { border-color: var(--blue); background: #1d2940; }
+    .chap-btn.active { border-color: var(--purple); background: rgba(167,139,250,0.16); }
+    .chap-ts {
+      font-family: var(--mono); font-size: 0.78rem; font-weight: 700; color: var(--amber);
+      background: var(--amber-bg); padding: 2px 7px; border-radius: 6px; white-space: nowrap;
+    }
+    .chap-title { font-weight: 600; font-size: 0.88rem; display: block; }
+    .chap-desc { color: var(--muted); font-size: 0.78rem; display: block; margin-top: 2px; }
+    pre.cli-box {
+      margin: 0; padding: 12px 14px; border-radius: 9px; border: 1px solid var(--border);
+      background: #090d14; color: #cbd5e1; font-family: var(--mono); font-size: 0.76rem;
+      overflow-x: auto; line-height: 1.55; white-space: pre;
+    }
+    .copy-btn {
+      border: 1px solid rgba(56,189,248,0.45); border-radius: 8px; color: var(--blue);
+      background: rgba(56,189,248,0.1); font-family: var(--mono); font-size: 0.75rem;
+      font-weight: 600; padding: 5px 10px; cursor: pointer;
+    }
+    .copy-btn:hover { background: rgba(56,189,248,0.2); color: #fff; }
+    .kv {
+      font-family: var(--mono); font-size: 0.78rem; color: var(--muted);
+      display: flex; justify-content: space-between; gap: 10px; padding: 6px 0;
+      border-bottom: 1px dashed rgba(37,48,73,0.7);
+    }
+    .kv:last-child { border-bottom: none; }
+    .kv b { color: var(--text); text-align: right; overflow-wrap: anywhere; }
+    .note { font-family: var(--mono); font-size: 0.76rem; color: var(--muted); margin-top: 10px; }
+    footer {
+      margin-top: 24px; padding-top: 14px; border-top: 1px solid var(--border);
+      font-family: var(--mono); font-size: 0.76rem; color: var(--muted);
+      display: flex; flex-wrap: wrap; justify-content: space-between; gap: 10px;
+    }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>BasisGuard v2 — Technical Walkthrough (4:31)</h1>
+      <p class="subtitle">
+        Code-level engineering review: zero-Anchor SBFv3 Rust (129.8 KiB), zero-copy Sysvar1nstructions replay guard,
+        shared validate_open_gate, HIGH-1..3 &amp; MEDIUM-1..3 vault/market audit fixes, conservative FIFO shadow queue, and 4-command zero-keypair CLI verification.
+      </p>
+    </div>
+    <div class="pill-row">
+      <a class="pill blue" href="./index.html">&larr; Live Control Plane</a>
+      <a class="pill green" href="./pitch.html">Pitch Video (2:45) &rarr;</a>
+      <a class="pill amber" href="https://github.com/jeffrey-graham/basisguard-solana/releases/download/v2.0.0/technical.mp4" download="basisguard-v2-technical.mp4">Download MP4 &darr;</a>
+      <a class="pill purple" href="https://github.com/jeffrey-graham/basisguard-solana" target="_blank" rel="noopener noreferrer">GitHub Repo &nearr;</a>
+    </div>
+  </header>
+
+  <section class="player-card">
+    <video
+      id="player"
+      controls
+      playsinline
+      preload="metadata"
+      src="https://github.com/jeffrey-graham/basisguard-solana/releases/download/v2.0.0/technical.mp4"
+    >
+      Your browser does not support HTML5 video.
+      <a href="https://github.com/jeffrey-graham/basisguard-solana/releases/download/v2.0.0/technical.mp4">Download technical.mp4 directly</a>.
+    </video>
+    <div class="player-meta">
+      <span id="player-status">1080p H.264 / AAC &middot; Self-hosted via GitHub Release v2.0.0 (+faststart)</span>
+      <span>
+        Fallback:
+        <a href="https://github.com/jeffrey-graham/basisguard-solana/releases/download/v2.0.0/technical.mp4">Direct technical.mp4 download</a>
+        &middot;
+        <a href="https://github.com/jeffrey-graham/basisguard-solana/releases/tag/v2.0.0" target="_blank" rel="noopener noreferrer">Release v2.0.0</a>
+      </span>
+    </div>
+  </section>
+
+  <div class="grid-2">
+    <section class="card">
+      <div class="card-head">
+        <h2>Jump to Chapter (Clickable Seek)</h2>
+      </div>
+      <div class="chap-list" id="chapter-list">
+        <button class="chap-btn active" type="button" data-seek="0">
+          <span class="chap-ts">0:00</span>
+          <span>
+            <span class="chap-title">1. Architecture &amp; Cargo.toml (129.8 KiB Thin-LTO)</span>
+            <span class="chap-desc">Pinned solana-program = "=2.3.0", 5 PDAs, 21 instructions, 34 errors, 0 warnings</span>
+          </span>
+        </button>
+        <button class="chap-btn" type="button" data-seek="24.45">
+          <span class="chap-ts">0:24</span>
+          <span>
+            <span class="chap-title">2. Zero-Copy Sysvar &amp; Shared validate_open_gate</span>
+            <span class="chap-desc">lib.rs:251 reject_durable_nonce (0 heap, 1,372 CU) &amp; guardian.rs:336 fail-closed ordering</span>
+          </span>
+        </button>
+        <button class="chap-btn" type="button" data-seek="78.25">
+          <span class="chap-ts">1:18</span>
+          <span>
+            <span class="chap-title">3. Custodial Vault (BGV2): HIGH-1..3, MEDIUM-1 &amp; MEDIUM-3</span>
+            <span class="chap-desc">managed_liquid_raw, 1,000:1 ERC-4626 offsets, linear vesting, strict_custodial, 6026 &amp; pause-safe 0x15</span>
+          </span>
+        </button>
+        <button class="chap-btn" type="button" data-seek="128.54">
+          <span class="chap-ts">2:09</span>
+          <span>
+            <span class="chap-title">4. Prediction Market (BGM2) &amp; Stage-3 Path</span>
+            <span class="chap-desc">MEDIUM-2 admin-only 0x22 carry truth check, pause-safe 0x23 (6031), Squads v4 + Pyth roadmap</span>
+          </span>
+        </button>
+        <button class="chap-btn" type="button" data-seek="154.91">
+          <span class="chap-ts">2:35</span>
+          <span>
+            <span class="chap-title">5. Conservative Shadow Queue &amp; Dec 1 Depth Curve</span>
+            <span class="chap-desc">_applySamePriceQueueDelta (bbo_queue_depleted=0), $35k/$50k Jupiter curve, 8,772h replay</span>
+          </span>
+        </button>
+        <button class="chap-btn" type="button" data-seek="211.08">
+          <span class="chap-ts">3:31</span>
+          <span>
+            <span class="chap-title">6. 4-Command Zero-Keypair CLI Reproduction</span>
+            <span class="chap-desc">npm test (13/13), --dry-run-abi-check, cargo test --locked (23/23), --verify-readonly (12/12 Devnet)</span>
+          </span>
+        </button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>4-Command Zero-Keypair Reproduction</h2>
+        <button class="copy-btn" id="btn-copy-cli" type="button">Copy Commands</button>
+      </div>
+      <pre class="cli-box" id="cli-repro">git clone https://github.com/jeffrey-graham/basisguard-solana.git
+cd basisguard-solana
+
+# 1. Zero-dep Node 22 verification suite (13/13 PASS)
+npm test
+
+# 2. Python/JS/Rust wire ABI parity check ($0 spend)
+python3 scripts/deploy_and_verify_devnet.py --dry-run-abi-check
+
+# 3. Native Rust security unit tests (23/23 PASS, 0 warnings)
+CARGO_BUILD_JOBS=1 cargo test --locked --manifest-path programs/basisguard-guardian/Cargo.toml
+
+# 4. Zero-keypair live Devnet ELF + PDA + 12/12 SVM proof verifier (0 SOL)
+python3 scripts/deploy_and_verify_devnet.py --verify-readonly \
+  --program-id BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz \
+  --payer-keypair /nonexistent/p --nonce-keypair /nonexistent/n</pre>
+      <div class="kv" style="margin-top:12px;">
+        <span>Live Devnet SBFv3 Program</span>
+        <b><a href="https://explorer.solana.com/address/BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz?cluster=devnet" target="_blank" rel="noopener noreferrer">BV6FU9U5...BdNMQz &nearr;</a></b>
+      </div>
+      <div class="kv">
+        <span>On-Chain ELF SHA-256</span>
+        <b>e37689635aa99df5...5ead85e7baed (132,880 B)</b>
+      </div>
+      <div class="note">
+        Zero private keys, zero wallet extensions, and $0.00 spend required to reproduce every test and Devnet SVM proof above.
+      </div>
+    </section>
+  </div>
+
+  <footer>
+    <span>BasisGuard v2 &middot; Solana Foundation Perps &amp; Prediction Markets Sprint (Dec 1&ndash;8, 2026)</span>
+    <span><a href="./index.html">Control Plane</a> &middot; <a href="./pitch.html">Pitch Video (2:45)</a></span>
+  </footer>
+</div>
+
+<script>
+(function () {
+  const player = document.getElementById('player');
+  const statusEl = document.getElementById('player-status');
+  const buttons = Array.from(document.querySelectorAll('#chapter-list .chap-btn'));
+  const copyBtn = document.getElementById('btn-copy-cli');
+  const cliBox = document.getElementById('cli-repro');
+
+  function fmtTime(sec) {
+    if (!Number.isFinite(sec)) return '0:00';
+    const s = Math.max(0, Math.floor(sec));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return m + ':' + String(r).padStart(2, '0');
+  }
+
+  function highlightActive(t) {
+    let activeIdx = 0;
+    for (let i = 0; i < buttons.length; i++) {
+      const seek = Number(buttons[i].dataset.seek || 0);
+      if (t + 0.25 >= seek) activeIdx = i;
+    }
+    buttons.forEach((b, idx) => b.classList.toggle('active', idx === activeIdx));
+  }
+
+  buttons.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const target = Number(btn.dataset.seek || 0);
+      const applySeek = () => {
+        player.currentTime = target;
+        highlightActive(target);
+        const p = player.play();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      };
+      if (player.readyState >= 1) {
+        applySeek();
+      } else {
+        player.addEventListener('loadedmetadata', applySeek, { once: true });
+        player.load();
+      }
+    });
+  });
+
+  player.addEventListener('loadedmetadata', () => {
+    statusEl.textContent =
+      'Ready: ' + player.videoWidth + 'x' + player.videoHeight +
+      ' H.264/AAC · Duration ' + fmtTime(player.duration) + ' · GitHub Release v2.0.0';
+  });
+
+  player.addEventListener('timeupdate', () => highlightActive(player.currentTime));
+
+  player.addEventListener('error', () => {
+    statusEl.textContent = 'Stream error — use the Direct technical.mp4 download link on the right.';
+  });
+
+  if (copyBtn && cliBox) {
+    copyBtn.addEventListener('click', () => {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        navigator.clipboard.writeText(cliBox.textContent).then(() => {
+          copyBtn.textContent = 'Copied!';
+          setTimeout(() => { copyBtn.textContent = 'Copy Commands'; }, 1800);
+        }).catch(() => {
+          copyBtn.textContent = 'Copy Failed';
+        });
+      }
+    });
+  }
+})();
+</script>
+</body>
+</html>
