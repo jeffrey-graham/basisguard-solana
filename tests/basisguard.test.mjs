@@ -1646,6 +1646,30 @@ test('index.html has zero .innerHTML, zero asymptote extrapolations, <=48 SVGs, 
   slider.listeners.input[0]({ target: { value: '500' } });
   const calc500TakerText = collectText(nodesById.get('calc-tbody'));
   assert.ok(calc500TakerText.includes(bench.account_size_truth_table.usd_500.pacifica_taker_max_dd_pct.toFixed(2) + '%'));
+
+  // Verify zero-dep HTML5 video player pages (pitch.html, technical.html) & index.html header links
+  assert.ok(html.includes('./pitch.html') && html.includes('./technical.html'), 'index.html missing video player header links');
+  for (const [fname, asset] of [
+    ['pitch.html', 'pitch.mp4'],
+    ['technical.html', 'technical.mp4'],
+  ]) {
+    const pHtml = readFileSync(join(REPO_ROOT, fname), 'utf8');
+    assert.equal(pHtml.includes('/home/'), false, `${fname} leaked local /home/ path`);
+    assert.equal(pHtml.includes('.innerHTML'), false, `${fname} must have zero .innerHTML`);
+    assert.equal(/crossorigin/i.test(pHtml), false, `${fname} must NOT set crossorigin on <video>`);
+    assert.ok(
+      pHtml.includes(`https://github.com/jeffrey-graham/basisguard-solana/releases/download/v2.0.0/${asset}`),
+      `${fname} missing canonical GitHub Release v2.0.0 URL for ${asset}`,
+    );
+    const scriptMatch = pHtml.match(/<script>([\s\S]*?)<\/script>/);
+    assert.ok(scriptMatch, `${fname} missing inline player script`);
+    new Function(scriptMatch[1]); // Must parse cleanly as valid JS
+    const seeks = Array.from(pHtml.matchAll(/data-seek="([0-9.]+)"/g), (m) => Number(m[1]));
+    assert.equal(seeks.length, 6, `${fname} must have 6 clickable chapters`);
+    for (let i = 1; i < seeks.length; i++) {
+      assert.ok(seeks[i] > seeks[i - 1], `${fname} chapter timestamps must strictly increase`);
+    }
+  }
 });
 
 test('Browser refreshMainnetLive validates Pacifica SPL owner, state===1, USDC mint & cold owner and fails closed to WARN/RED without loan_pool', async () => {

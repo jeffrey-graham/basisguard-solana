@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>BasisGuard v2 — Technical Walkthrough (4:31) | Solana Perps &amp; Prediction Markets Sprint</title>
+  <title>BasisGuard v2 — Technical Walkthrough (4:25) | Solana Perps &amp; Prediction Markets Sprint</title>
   <style>
     :root {
       --bg: #0b0f17;
@@ -107,7 +107,7 @@
 <div class="wrap">
   <header>
     <div>
-      <h1>BasisGuard v2 — Technical Walkthrough (4:31)</h1>
+      <h1>BasisGuard v2 — Technical Walkthrough (4:25)</h1>
       <p class="subtitle">
         Code-level engineering review: zero-Anchor SBFv3 Rust (129.8 KiB), zero-copy Sysvar1nstructions replay guard,
         shared validate_open_gate, HIGH-1..3 &amp; MEDIUM-1..3 vault/market audit fixes, conservative FIFO shadow queue, and 4-command zero-keypair CLI verification.
@@ -115,7 +115,7 @@
     </div>
     <div class="pill-row">
       <a class="pill blue" href="./index.html">&larr; Live Control Plane</a>
-      <a class="pill green" href="./pitch.html">Pitch Video (2:45) &rarr;</a>
+      <a class="pill green" href="./pitch.html">Pitch Video (2:50) &rarr;</a>
       <a class="pill amber" href="https://github.com/jeffrey-graham/basisguard-solana/releases/download/v2.0.0/technical.mp4" download="basisguard-v2-technical.mp4">Download MP4 &darr;</a>
       <a class="pill purple" href="https://github.com/jeffrey-graham/basisguard-solana" target="_blank" rel="noopener noreferrer">GitHub Repo &nearr;</a>
     </div>
@@ -156,36 +156,36 @@
             <span class="chap-desc">Pinned solana-program = "=2.3.0", 5 PDAs, 21 instructions, 34 errors, 0 warnings</span>
           </span>
         </button>
-        <button class="chap-btn" type="button" data-seek="24.45">
-          <span class="chap-ts">0:24</span>
+        <button class="chap-btn" type="button" data-seek="25.15">
+          <span class="chap-ts">0:25</span>
           <span>
             <span class="chap-title">2. Zero-Copy Sysvar &amp; Shared validate_open_gate</span>
             <span class="chap-desc">lib.rs:251 reject_durable_nonce (0 heap, 1,372 CU) &amp; guardian.rs:336 fail-closed ordering</span>
           </span>
         </button>
-        <button class="chap-btn" type="button" data-seek="78.25">
-          <span class="chap-ts">1:18</span>
+        <button class="chap-btn" type="button" data-seek="76.05">
+          <span class="chap-ts">1:16</span>
           <span>
             <span class="chap-title">3. Custodial Vault (BGV2): HIGH-1..3, MEDIUM-1 &amp; MEDIUM-3</span>
             <span class="chap-desc">managed_liquid_raw, 1,000:1 ERC-4626 offsets, linear vesting, strict_custodial, 6026 &amp; pause-safe 0x15</span>
           </span>
         </button>
-        <button class="chap-btn" type="button" data-seek="128.54">
-          <span class="chap-ts">2:09</span>
+        <button class="chap-btn" type="button" data-seek="123.09">
+          <span class="chap-ts">2:03</span>
           <span>
             <span class="chap-title">4. Prediction Market (BGM2) &amp; Stage-3 Path</span>
             <span class="chap-desc">MEDIUM-2 admin-only 0x22 carry truth check, pause-safe 0x23 (6031), Squads v4 + Pyth roadmap</span>
           </span>
         </button>
-        <button class="chap-btn" type="button" data-seek="154.91">
-          <span class="chap-ts">2:35</span>
+        <button class="chap-btn" type="button" data-seek="148.69">
+          <span class="chap-ts">2:29</span>
           <span>
             <span class="chap-title">5. Conservative Shadow Queue &amp; Dec 1 Depth Curve</span>
             <span class="chap-desc">_applySamePriceQueueDelta (bbo_queue_depleted=0), $35k/$50k Jupiter curve, 8,772h replay</span>
           </span>
         </button>
-        <button class="chap-btn" type="button" data-seek="211.08">
-          <span class="chap-ts">3:31</span>
+        <button class="chap-btn" type="button" data-seek="203.89">
+          <span class="chap-ts">3:24</span>
           <span>
             <span class="chap-title">6. 4-Command Zero-Keypair CLI Reproduction</span>
             <span class="chap-desc">npm test (13/13), --dry-run-abi-check, cargo test --locked (23/23), --verify-readonly (12/12 Devnet)</span>
@@ -231,7 +231,7 @@ python3 scripts/deploy_and_verify_devnet.py --verify-readonly \
 
   <footer>
     <span>BasisGuard v2 &middot; Solana Foundation Perps &amp; Prediction Markets Sprint (Dec 1&ndash;8, 2026)</span>
-    <span><a href="./index.html">Control Plane</a> &middot; <a href="./pitch.html">Pitch Video (2:45)</a></span>
+    <span><a href="./index.html">Control Plane</a> &middot; <a href="./pitch.html">Pitch Video (2:50)</a></span>
   </footer>
 </div>
 
@@ -242,6 +242,7 @@ python3 scripts/deploy_and_verify_devnet.py --verify-readonly \
   const buttons = Array.from(document.querySelectorAll('#chapter-list .chap-btn'));
   const copyBtn = document.getElementById('btn-copy-cli');
   const cliBox = document.getElementById('cli-repro');
+  let pendingSeek = null;
 
   function fmtTime(sec) {
     if (!Number.isFinite(sec)) return '0:00';
@@ -255,34 +256,50 @@ python3 scripts/deploy_and_verify_devnet.py --verify-readonly \
     let activeIdx = 0;
     for (let i = 0; i < buttons.length; i++) {
       const seek = Number(buttons[i].dataset.seek || 0);
-      if (t + 0.25 >= seek) activeIdx = i;
+      if (t + 0.15 >= seek) activeIdx = i;
     }
     buttons.forEach((b, idx) => b.classList.toggle('active', idx === activeIdx));
+  }
+
+  function applySeek(target) {
+    player.currentTime = target;
+    highlightActive(target);
+    const p = player.play();
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  }
+
+  function updateReadyStatus() {
+    if (player.videoWidth > 0 && Number.isFinite(player.duration)) {
+      statusEl.textContent =
+        'Ready: ' + player.videoWidth + 'x' + player.videoHeight +
+        ' H.264/AAC · Duration ' + fmtTime(player.duration) + ' · GitHub Release v2.0.0';
+    }
   }
 
   buttons.forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = Number(btn.dataset.seek || 0);
-      const applySeek = () => {
-        player.currentTime = target;
-        highlightActive(target);
-        const p = player.play();
-        if (p && typeof p.catch === 'function') p.catch(() => {});
-      };
       if (player.readyState >= 1) {
-        applySeek();
+        pendingSeek = null;
+        applySeek(target);
       } else {
-        player.addEventListener('loadedmetadata', applySeek, { once: true });
-        player.load();
+        pendingSeek = target;
+        highlightActive(target);
+        if (player.networkState === 0) player.load();
       }
     });
   });
 
   player.addEventListener('loadedmetadata', () => {
-    statusEl.textContent =
-      'Ready: ' + player.videoWidth + 'x' + player.videoHeight +
-      ' H.264/AAC · Duration ' + fmtTime(player.duration) + ' · GitHub Release v2.0.0';
+    updateReadyStatus();
+    if (pendingSeek !== null) {
+      const t = pendingSeek;
+      pendingSeek = null;
+      applySeek(t);
+    }
   });
+
+  if (player.readyState >= 1) updateReadyStatus();
 
   player.addEventListener('timeupdate', () => highlightActive(player.currentTime));
 
@@ -290,15 +307,40 @@ python3 scripts/deploy_and_verify_devnet.py --verify-readonly \
     statusEl.textContent = 'Stream error — use the Direct technical.mp4 download link on the right.';
   });
 
+  function fallbackCopy(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch (_e) {
+      ok = false;
+    }
+    document.body.removeChild(ta);
+    return ok;
+  }
+
+  function flashCopyLabel(label) {
+    copyBtn.textContent = label;
+    setTimeout(() => { copyBtn.textContent = 'Copy Commands'; }, 1800);
+  }
+
   if (copyBtn && cliBox) {
     copyBtn.addEventListener('click', () => {
+      const text = cliBox.textContent;
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
-        navigator.clipboard.writeText(cliBox.textContent).then(() => {
-          copyBtn.textContent = 'Copied!';
-          setTimeout(() => { copyBtn.textContent = 'Copy Commands'; }, 1800);
+        navigator.clipboard.writeText(text).then(() => {
+          flashCopyLabel('Copied!');
         }).catch(() => {
-          copyBtn.textContent = 'Copy Failed';
+          flashCopyLabel(fallbackCopy(text) ? 'Copied!' : 'Select & Copy');
         });
+      } else {
+        flashCopyLabel(fallbackCopy(text) ? 'Copied!' : 'Select & Copy');
       }
     });
   }

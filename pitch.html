@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>BasisGuard v2 — Pitch Video (2:45) | Solana Perps &amp; Prediction Markets Sprint</title>
+  <title>BasisGuard v2 — Pitch Video (2:50) | Solana Perps &amp; Prediction Markets Sprint</title>
   <style>
     :root {
       --bg: #0b0f17;
@@ -95,7 +95,7 @@
 <div class="wrap">
   <header>
     <div>
-      <h1>BasisGuard v2 — Pitch Video (2:45)</h1>
+      <h1>BasisGuard v2 — Pitch Video (2:50)</h1>
       <p class="subtitle">
         Live walletless control-plane tour: 8+5 Mainnet CORS RPC solvency checks, Devnet PDA Explorer (BGG2, BGV2, BGM2),
         8-Button Devnet SVM Simulator, Account-Size Truth Calculator ($1,900 &rarr; $50,000), and 24h Shadow Soak #3.
@@ -103,7 +103,7 @@
     </div>
     <div class="pill-row">
       <a class="pill blue" href="./index.html">&larr; Live Control Plane</a>
-      <a class="pill amber" href="./technical.html">Tech Walkthrough (4:31) &rarr;</a>
+      <a class="pill amber" href="./technical.html">Tech Walkthrough (4:25) &rarr;</a>
       <a class="pill green" href="https://github.com/jeffrey-graham/basisguard-solana/releases/download/v2.0.0/pitch.mp4" download="basisguard-v2-pitch.mp4">Download MP4 &darr;</a>
       <a class="pill purple" href="https://github.com/jeffrey-graham/basisguard-solana" target="_blank" rel="noopener noreferrer">GitHub Repo &nearr;</a>
     </div>
@@ -142,36 +142,36 @@
             <span class="chap-desc">129.8 KiB SBFv3 Rust: Guardian (BGG2) + Vault (BGV2) + Regime Market (BGM2)</span>
           </span>
         </button>
-        <button class="chap-btn" type="button" data-seek="21.64">
+        <button class="chap-btn" type="button" data-seek="22.35">
           <span class="chap-ts">0:22</span>
           <span>
             <span class="chap-title">2. Live Mainnet 8+5 CORS RPC &amp; Toxic Traps</span>
-            <span class="chap-desc">Kamino 4.20%, JitoSOL 4.72%, Pacifica $22.00M (fail-closed WARN), Jupiter -6.132%, Drift 245d, Velocity 1752B</span>
+            <span class="chap-desc">Kamino 4.21% live, JitoSOL 4.72%, Pacifica $22.01M live ($22.00M snap, WARN), Jupiter -6.132%, Drift 245d, Velocity 1752B</span>
           </span>
         </button>
-        <button class="chap-btn" type="button" data-seek="47.62">
-          <span class="chap-ts">0:48</span>
+        <button class="chap-btn" type="button" data-seek="52.49">
+          <span class="chap-ts">0:52</span>
           <span>
             <span class="chap-title">3. Live Devnet PDA Explorer</span>
             <span class="chap-desc">Single getMultipleAccounts: SysvarClock + BGG2 (6022 armed) + BGV2 + BGM2 (YES 587 vs 409 bps)</span>
           </span>
         </button>
-        <button class="chap-btn" type="button" data-seek="62.59">
-          <span class="chap-ts">1:03</span>
+        <button class="chap-btn" type="button" data-seek="68.15">
+          <span class="chap-ts">1:08</span>
           <span>
             <span class="chap-title">4. Walletless 8-Button Live Devnet SVM Simulator</span>
             <span class="chap-desc">Buttons 1 (6003, 1,372 CU), 2 (6014 Vacuum), 6 (REDUCE_ONLY PASS), 7 (BGV2 6014), 8 (BGM2 6031)</span>
           </span>
         </button>
-        <button class="chap-btn" type="button" data-seek="107.99">
-          <span class="chap-ts">1:48</span>
+        <button class="chap-btn" type="button" data-seek="112.85">
+          <span class="chap-ts">1:53</span>
           <span>
             <span class="chap-title">5. Account-Size Truth Calculator ($1,900 &rarr; $50,000)</span>
             <span class="chap-desc">$1,900 blocked, $10k +5.961%, $50k +5.871% Dec 1 Jupiter depth, NoSweep 45% LTV liquidation</span>
           </span>
         </button>
-        <button class="chap-btn" type="button" data-seek="139.96">
-          <span class="chap-ts">2:20</span>
+        <button class="chap-btn" type="button" data-seek="145.69">
+          <span class="chap-ts">2:26</span>
           <span>
             <span class="chap-title">6. 24h Shadow Soak #3 &amp; 365d Calibration</span>
             <span class="chap-desc">20,192 conservative orders, 100% Pacifica WS uptime, +1.012 bps edge, 8,772h replay, MULTI BSS +0.3429</span>
@@ -219,7 +219,7 @@
 
   <footer>
     <span>BasisGuard v2 &middot; Solana Foundation Perps &amp; Prediction Markets Sprint (Dec 1&ndash;8, 2026)</span>
-    <span><a href="./index.html">Control Plane</a> &middot; <a href="./technical.html">Technical Walkthrough (4:31)</a></span>
+    <span><a href="./index.html">Control Plane</a> &middot; <a href="./technical.html">Technical Walkthrough (4:25)</a></span>
   </footer>
 </div>
 
@@ -228,6 +228,7 @@
   const player = document.getElementById('player');
   const statusEl = document.getElementById('player-status');
   const buttons = Array.from(document.querySelectorAll('#chapter-list .chap-btn'));
+  let pendingSeek = null;
 
   function fmtTime(sec) {
     if (!Number.isFinite(sec)) return '0:00';
@@ -241,34 +242,50 @@
     let activeIdx = 0;
     for (let i = 0; i < buttons.length; i++) {
       const seek = Number(buttons[i].dataset.seek || 0);
-      if (t + 0.25 >= seek) activeIdx = i;
+      if (t + 0.15 >= seek) activeIdx = i;
     }
     buttons.forEach((b, idx) => b.classList.toggle('active', idx === activeIdx));
+  }
+
+  function applySeek(target) {
+    player.currentTime = target;
+    highlightActive(target);
+    const p = player.play();
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  }
+
+  function updateReadyStatus() {
+    if (player.videoWidth > 0 && Number.isFinite(player.duration)) {
+      statusEl.textContent =
+        'Ready: ' + player.videoWidth + 'x' + player.videoHeight +
+        ' H.264/AAC · Duration ' + fmtTime(player.duration) + ' · GitHub Release v2.0.0';
+    }
   }
 
   buttons.forEach((btn) => {
     btn.addEventListener('click', () => {
       const target = Number(btn.dataset.seek || 0);
-      const applySeek = () => {
-        player.currentTime = target;
-        highlightActive(target);
-        const p = player.play();
-        if (p && typeof p.catch === 'function') p.catch(() => {});
-      };
       if (player.readyState >= 1) {
-        applySeek();
+        pendingSeek = null;
+        applySeek(target);
       } else {
-        player.addEventListener('loadedmetadata', applySeek, { once: true });
-        player.load();
+        pendingSeek = target;
+        highlightActive(target);
+        if (player.networkState === 0) player.load();
       }
     });
   });
 
   player.addEventListener('loadedmetadata', () => {
-    statusEl.textContent =
-      'Ready: ' + player.videoWidth + 'x' + player.videoHeight +
-      ' H.264/AAC · Duration ' + fmtTime(player.duration) + ' · GitHub Release v2.0.0';
+    updateReadyStatus();
+    if (pendingSeek !== null) {
+      const t = pendingSeek;
+      pendingSeek = null;
+      applySeek(t);
+    }
   });
+
+  if (player.readyState >= 1) updateReadyStatus();
 
   player.addEventListener('timeupdate', () => highlightActive(player.currentTime));
 
