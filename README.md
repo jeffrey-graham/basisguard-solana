@@ -2,8 +2,8 @@
 
 [![CI](https://github.com/jeffrey-graham/basisguard-solana/actions/workflows/ci.yml/badge.svg)](https://github.com/jeffrey-graham/basisguard-solana/actions/workflows/ci.yml)
 [![Live Control Plane](https://img.shields.io/badge/Live%20Demo-GitHub%20Pages-0ea5e9)](https://jeffrey-graham.github.io/basisguard-solana/)
-[![Solana Devnet SBFv3](https://img.shields.io/badge/Solana%20Devnet%20v1-CWnx1ACu...hCHvq-9945FF)](https://explorer.solana.com/address/CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq?cluster=devnet)
-[![Rust v2 SBFv3](https://img.shields.io/badge/v2%20SBFv3-129.8%20KiB%20%7C%2023%2F23%20Tests-22c55e)](./programs/basisguard-guardian/)
+[![Solana Devnet v2 SBFv3](https://img.shields.io/badge/Solana%20Devnet%20v2-BV6FU9U5...NMQz-9945FF)](https://explorer.solana.com/address/BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz?cluster=devnet)
+[![Rust v2 SBFv3](https://img.shields.io/badge/v2%20SBFv3-129.8%20KiB%20%7C%2023%2F23%20Tests%20%7C%2020%2F20%20Devnet-22c55e)](./programs/basisguard-guardian/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-22c55e.svg)](./LICENSE)
 
 **Built for:** [Solana Foundation Perps & Prediction Markets Sprint](https://hackathons.solana.com/hackathons/perps-and-prediction-markets) (`$50,000` USDC Main Track, `2026-12-01T13:30Z` → `2026-12-08T21:00Z`)  
@@ -118,13 +118,15 @@ Evaluated on [`data/carry_365d_aligned.json.gz`](./data/carry_365d_aligned.json.
 
 ---
 
-## 4. On-Chain Solana SBFv3 Program (`programs/basisguard-guardian/`) & Devnet Status
+## 4. On-Chain Solana SBFv3 Program (`programs/basisguard-guardian/`) & Live Devnet Proofs
 
-- **BasisGuard v2 (`c246518`, compiled & staged for Devnet deploy):** `129.8 KiB (132,880 B)` SBFv3 thin-LTO ELF, **`23/23` locked Rust security tests passing**, `0` compiler warnings. All 5 PDAs (`BGG2 320B`, `BGV2 224B`, `BGR2 80B`, `BGM2 224B`, `BGP2 96B`), 21 instructions, and 20 Devnet SVM proofs are ABI-verified across Rust, Python (`scripts/deploy_and_verify_devnet.py --dry-run-abi-check`), and JS (`src/execution_adapter.mjs`).
-- **BasisGuard v1 (Live Verified on Solana Devnet, preserved untouched):**
-  - **Program ID:** [`CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq`](https://explorer.solana.com/address/CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq?cluster=devnet) (`65.5 KiB (67,104 B)` ELF, SHA-256 byte-match, [Deploy TX `2Qg8pBMK...hTUsY`](https://explorer.solana.com/tx/2Qg8pBMKTxHC5VTSFfphpz8mUAsXSsNt9cVpAJ8A5NfshyCn6es1P8MrJd6SEGoMMzY1RT2K5BFcnUx3CADhTUsY?cluster=devnet))
-  - **Canonical Guardian PDA (`BGG1`, bump `254`):** [`7bmBBsN4uxfRkzZWQXJKgrMHwVuUxPtgPPpd4WGFrN3r`](https://explorer.solana.com/address/7bmBBsN4uxfRkzZWQXJKgrMHwVuUxPtgPPpd4WGFrN3r?cluster=devnet)
-  - **Live Durable Nonce Account:** [`5suDy8doZzyvFfCmmicYEZ2adQwqtMBVhqx32A1WpNb`](https://explorer.solana.com/address/5suDy8doZzyvFfCmmicYEZ2adQwqtMBVhqx32A1WpNb?cluster=devnet) (`11/11` live Devnet SVM proofs verified in [`data/devnet_verification.json`](./data/devnet_verification.json))
+- **BasisGuard v2 (LIVE & Verified on Solana Devnet — `20/20` On-Chain SVM Proofs Passing, `$0.00` Mainnet Spend):**
+  - **Program ID:** [`BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz`](https://explorer.solana.com/address/BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz?cluster=devnet) (`129.8 KiB (132,880 B)` SBFv3 thin-LTO ELF, on-chain SHA-256 `e3768963...e7baed` exact byte-match, `23/23` locked Rust tests, `0` warnings, [Deploy TX `35LGrLEw...bVnus`](https://explorer.solana.com/tx/35LGrLEwQ8DMYbGNqDPfSxRf7fnhXW4npjT8cp2K1KBNTPGT4DpDFjFNLMt4Xyb77B5B4mQPLEy4hTbzmWRbVnus?cluster=devnet), Slot `528735031`)
+  - **Guardian PDA (`BGG2`, 320B, bump `255`):** [`rHTxhweo5VWPz2NzrXKYfswfXz1zvVY7QN8oRiJ4bh1`](https://explorer.solana.com/address/rHTxhweo5VWPz2NzrXKYfswfXz1zvVY7QN8oRiJ4bh1?cluster=devnet) ([Init `0x00` TX](https://explorer.solana.com/tx/3hGdxSkVWMixbdJujt3nBzkYPL1dp5Kyqip5eypmMr42Ze2LGUMkSvsaXujPS9hHyztinAVMLsrPqovHrUPhTjaR?cluster=devnet) · [Checkpoint `0x05` TX](https://explorer.solana.com/tx/3BFeqrA6djWUcqR1QNRbG4HB8e6ZcH5zK8Yrzs3HNWnoAK3Mip35a4YNpYdYR5nezar9iFdMi1TGa6HMajrwf9kv?cluster=devnet) · [Validate `0x06` TX](https://explorer.solana.com/tx/t1YrsZ5W3c8TDoCXkjTwbWKTFYop5zgPKRJxX27D7q9j3kFcmwX53nXTpcUZGEBBK5c6EJnq3BtEUXqFAdktALD?cluster=devnet))
+  - **Custodial SPL Vault PDA (`BGV2`, 224B, bump `255`):** [`75wwXYSCtparXQ2fXdm5UVhJCfEQgVbNxYjJn3vqckTZ`](https://explorer.solana.com/address/75wwXYSCtparXQ2fXdm5UVhJCfEQgVbNxYjJn3vqckTZ?cluster=devnet) (`BGR2` Receipt [`9qsENTyc...exvSd`](https://explorer.solana.com/address/9qsENTycc8gobRyqFC6iyw26sizHT3cuqkqSVWexvSd?cluster=devnet) · SPL Mint [`J7DEmUES...QRJi`](https://explorer.solana.com/address/J7DEmUESXKy11LQ8t4UvWdgVWoNSpYDV3WrEUj6AQRJi?cluster=devnet) — live `0x10->0x11->0x12->Paused 0x15/6033->0x13(+yield)->0x14 6026 Vesting Block->Post-Vesting Withdraw` verified!)
+  - **Funding-Regime Binary Prediction Market PDA (`BGM2`, 224B, bump `255`):** [`8gVGgaBSXdMvj3SbbziWxyQ1pb12Qy5EMQY8J19Njy3w`](https://explorer.solana.com/address/8gVGgaBSXdMvj3SbbziWxyQ1pb12Qy5EMQY8J19Njy3w?cluster=devnet) (`BGP2` Position [`7sc6D99e...t1MV`](https://explorer.solana.com/address/7sc6D99esdwep3ML16qEQntvoaQCTMXNeBy2Rpvet1MV?cluster=devnet) — [Create+Bets TX](https://explorer.solana.com/tx/4mfjmw9io6icAZp9V9PUWihFqcABPTafDwxU4YR1NTD9hpBAsM9vtQmfRwmTZz9dNhDFMFV389nYJxfgCguQi9i4?cluster=devnet) · [Resolve+Claim TX](https://explorer.solana.com/tx/3R1Ld5dFP2emqksPZakGpeQyERxNydpK7LXrgnmvnQzz4MMtUgTXZTMyFtfy7syuDVYp4bw7nmbL8TYfn35ewb17?cluster=devnet) · Double-Claim `Custom 6031` verified!)
+  - **Live Durable Nonce Account:** [`5suDy8doZzyvFfCmmicYEZ2adQwqtMBVhqx32A1WpNb`](https://explorer.solana.com/address/5suDy8doZzyvFfCmmicYEZ2adQwqtMBVhqx32A1WpNb?cluster=devnet) — all `20/20` live Devnet SVM proofs recorded in [`data/devnet_verification.json`](./data/devnet_verification.json) (re-verifiable read-only at `$0` SOL via `python3 scripts/deploy_and_verify_devnet.py --verify-readonly --program-id BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz`).
+- **BasisGuard v1 (Pre-Sprint Baseline, Preserved Untouched on Devnet):** [`CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq`](https://explorer.solana.com/address/CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq?cluster=devnet) (`BGG1` PDA `7bmBBsN4uxfRkzZWQXJKgrMHwVuUxPtgPPpd4WGFrN3r`, `65.5 KiB` ELF).
 
 ---
 

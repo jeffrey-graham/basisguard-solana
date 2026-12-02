@@ -1,63 +1,67 @@
 {
-  "schema": "basisguard-solana/devnet-verification/v1",
-  "verified_at_utc": "2026-11-27T16:53:54Z",
+  "schema": "basisguard-solana/devnet-verification/v2",
+  "verified_at_utc": "2026-12-02T17:14:47Z",
   "mainnet_spend_usd": 0,
   "cluster": "solana-devnet",
-  "program_id": "CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq",
-  "program_explorer_url": "https://explorer.solana.com/address/CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq?cluster=devnet",
-  "programdata_pda": "5Xn2sieLCEYmvYHAn2ednq3qx6ipay3NdruVb2dYoTVs",
-  "guardian_pda": "7bmBBsN4uxfRkzZWQXJKgrMHwVuUxPtgPPpd4WGFrN3r",
-  "guardian_pda_explorer_url": "https://explorer.solana.com/address/7bmBBsN4uxfRkzZWQXJKgrMHwVuUxPtgPPpd4WGFrN3r?cluster=devnet",
+  "program_id": "BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz",
+  "program_explorer_url": "https://explorer.solana.com/address/BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz?cluster=devnet",
+  "programdata_pda": "YUY9Z53re7x7myUWaedAyQTPgvVFNnK7EvgR1Eeh5FZ",
+  "guardian_pda": "rHTxhweo5VWPz2NzrXKYfswfXz1zvVY7QN8oRiJ4bh1",
+  "guardian_pda_explorer_url": "https://explorer.solana.com/address/rHTxhweo5VWPz2NzrXKYfswfXz1zvVY7QN8oRiJ4bh1?cluster=devnet",
+  "vault_pda": "75wwXYSCtparXQ2fXdm5UVhJCfEQgVbNxYjJn3vqckTZ",
+  "vault_pda_explorer_url": "https://explorer.solana.com/address/75wwXYSCtparXQ2fXdm5UVhJCfEQgVbNxYjJn3vqckTZ?cluster=devnet",
+  "market_pda": "8gVGgaBSXdMvj3SbbziWxyQ1pb12Qy5EMQY8J19Njy3w",
+  "market_pda_explorer_url": "https://explorer.solana.com/address/8gVGgaBSXdMvj3SbbziWxyQ1pb12Qy5EMQY8J19Njy3w?cluster=devnet",
   "deployment": {
-    "program_id": "CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq",
-    "programdata_pda": "5Xn2sieLCEYmvYHAn2ednq3qx6ipay3NdruVb2dYoTVs",
+    "program_id": "BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz",
+    "programdata_pda": "YUY9Z53re7x7myUWaedAyQTPgvVFNnK7EvgR1Eeh5FZ",
     "deployer": "3pcmw8VQooZne1LehScj8FoWjtRF9nJqNfD8h8c5VmmY",
-    "elf_bytes": 67104,
-    "elf_sha256": "fa9c3ab7517435415b620e73a679f69e9470ea2969a3a2ded32fb7c63933ab79",
+    "elf_bytes": 132880,
+    "elf_sha256": "e37689635aa99df59a3e2358057fddf7019e567f87927f081a5a5ead85e7baed",
     "onchain_elf_verified": true,
     "matches_local_artifact": true,
     "already_deployed": true,
-    "buffer_account": "J7YvmT5Z69SYJ5gMdEV2pvE2qprxGoWvEtwC7g6Ydgu1",
-    "buffer_init_tx": "3trBzTnyQJvdCaw5odmuLkgNytFK16SV7B8ePSVnTQwzwuHRs1bLMEL2ZtnhySzwe237ubrDqatFpEZm7vq1Hh8R",
-    "deploy_tx": "2Qg8pBMKTxHC5VTSFfphpz8mUAsXSsNt9cVpAJ8A5NfshyCn6es1P8MrJd6SEGoMMzY1RT2K5BFcnUx3CADhTUsY",
-    "deploy_slot": 526929711,
+    "buffer_account": "2p184KfVh35B4ETzvxQvR2fzG4s8rWG5tD9ZVhXEeWKR",
+    "buffer_init_tx": "J4CsLcCv3LpyofTCYmdsgrMoWHWz1rAgVbRgpC54TD6X7MEbFxoChBwbWaifjUtZQcbyBHztVASqAVwGNAZSxgs",
+    "deploy_tx": "35LGrLEwQ8DMYbGNqDPfSxRf7fnhXW4npjT8cp2K1KBNTPGT4DpDFjFNLMt4Xyb77B5B4mQPLEy4hTbzmWRbVnus",
+    "deploy_slot": 528735031,
     "deploy_compute_units": 2970
   },
   "verification": {
     "cluster": "devnet",
     "rpc_url": "https://api.devnet.solana.com",
     "authority": "3pcmw8VQooZne1LehScj8FoWjtRF9nJqNfD8h8c5VmmY",
-    "guardian_pda": "7bmBBsN4uxfRkzZWQXJKgrMHwVuUxPtgPPpd4WGFrN3r",
-    "guardian_bump": 254,
+    "guardian_pda": "rHTxhweo5VWPz2NzrXKYfswfXz1zvVY7QN8oRiJ4bh1",
+    "guardian_bump": 255,
     "transactions": {
       "initialize": {
         "instruction_tag": "0x00",
-        "signature": "4PthmDxx6wioqzyoQqpXKo8bkmpV9L5SxKm5qoAFtsFvdh3AZCiFPFaxxqePWM58gfy6ZDZZ5bYbwCU7s13wikgb",
-        "explorer_url": "https://explorer.solana.com/tx/4PthmDxx6wioqzyoQqpXKo8bkmpV9L5SxKm5qoAFtsFvdh3AZCiFPFaxxqePWM58gfy6ZDZZ5bYbwCU7s13wikgb?cluster=devnet",
-        "slot": 526929736,
-        "compute_units_consumed": 9071,
+        "signature": "3hGdxSkVWMixbdJujt3nBzkYPL1dp5Kyqip5eypmMr42Ze2LGUMkSvsaXujPS9hHyztinAVMLsrPqovHrUPhTjaR",
+        "explorer_url": "https://explorer.solana.com/tx/3hGdxSkVWMixbdJujt3nBzkYPL1dp5Kyqip5eypmMr42Ze2LGUMkSvsaXujPS9hHyztinAVMLsrPqovHrUPhTjaR?cluster=devnet",
+        "slot": 528735059,
+        "compute_units_consumed": 7553,
         "fee_lamports": 7030
       },
       "publish_regime_checkpoint": {
         "instruction_tag": "0x05",
-        "signature": "3RpfWDwTc2MsNtLRJCVTnmf2RWhFT6XvCUkpD1ZdrUwDDbntmRwNSpBA9o1YpSpTvD78LUzwcbPDGF2Y4MG6k6e3",
-        "explorer_url": "https://explorer.solana.com/tx/3RpfWDwTc2MsNtLRJCVTnmf2RWhFT6XvCUkpD1ZdrUwDDbntmRwNSpBA9o1YpSpTvD78LUzwcbPDGF2Y4MG6k6e3?cluster=devnet",
-        "slot": 526929760,
-        "compute_units_consumed": 7356,
+        "signature": "3BFeqrA6djWUcqR1QNRbG4HB8e6ZcH5zK8Yrzs3HNWnoAK3Mip35a4YNpYdYR5nezar9iFdMi1TGa6HMajrwf9kv",
+        "explorer_url": "https://explorer.solana.com/tx/3BFeqrA6djWUcqR1QNRbG4HB8e6ZcH5zK8Yrzs3HNWnoAK3Mip35a4YNpYdYR5nezar9iFdMi1TGa6HMajrwf9kv?cluster=devnet",
+        "slot": 528735083,
+        "compute_units_consumed": 5114,
         "fee_lamports": 7030,
         "params": {
           "prob_7d_bps": 9079,
           "spread_bps": 2,
-          "basis_bps": -5,
+          "basis_bps": -2,
           "venue_mask": 3
         }
       },
       "validate_execution_intent_pass": {
         "instruction_tag": "0x06",
-        "signature": "4AwjrGb4wy7EG3Y77NXenEJMfWG3TY3fR9DnYwhHdcR52ZksmpgHycqNJbEN2TmBQkDKHwB31x98HXGKVRhxnFRd",
-        "explorer_url": "https://explorer.solana.com/tx/4AwjrGb4wy7EG3Y77NXenEJMfWG3TY3fR9DnYwhHdcR52ZksmpgHycqNJbEN2TmBQkDKHwB31x98HXGKVRhxnFRd?cluster=devnet",
-        "slot": 526929788,
-        "compute_units_consumed": 7582,
+        "signature": "t1YrsZ5W3c8TDoCXkjTwbWKTFYop5zgPKRJxX27D7q9j3kFcmwX53nXTpcUZGEBBK5c6EJnq3BtEUXqFAdktALD",
+        "explorer_url": "https://explorer.solana.com/tx/t1YrsZ5W3c8TDoCXkjTwbWKTFYop5zgPKRJxX27D7q9j3kFcmwX53nXTpcUZGEBBK5c6EJnq3BtEUXqFAdktALD?cluster=devnet",
+        "slot": 528735104,
+        "compute_units_consumed": 5495,
         "fee_lamports": 7030,
         "intent": {
           "venue": "PACIFICA",
@@ -66,44 +70,54 @@
           "basis_bps": -5,
           "notional_drift_bps": 10200,
           "perp_leverage_bps": 23300,
-          "account_usd": 10000
+          "account_usd": 10000,
+          "intent_mode": 0
         }
       }
     },
     "decoded_guardian_pda_state": {
-      "magic": "BGG1",
-      "version": 1,
-      "bump": 254,
+      "magic": "BGG2",
+      "version": 2,
+      "bump": 255,
       "paused": false,
       "has_pending_proposal": false,
       "admin": "3pcmw8VQooZne1LehScj8FoWjtRF9nJqNfD8h8c5VmmY",
       "operator": "3pcmw8VQooZne1LehScj8FoWjtRF9nJqNfD8h8c5VmmY",
+      "operator_revoked": false,
       "max_spread_bps": 15,
       "max_abs_basis_bps": 25,
       "max_notional_drift_bps": 11000,
       "max_perp_leverage_bps": 35000,
       "min_account_usd": 2000,
       "allowed_venue_mask": 3,
+      "min_cp_prob_bps": 5000,
+      "max_cp_age_secs": 3600,
       "timelock_secs": 172800,
       "policy_nonce": 0,
-      "checkpoint_ts": 1795797384,
+      "checkpoint_ts": 1796231464,
       "checkpoint_prob_7d_bps": 9079,
       "checkpoint_spread_bps": 2,
-      "checkpoint_basis_bps": -5,
+      "checkpoint_basis_bps": -2,
       "checkpoint_venue_mask": 3,
       "checkpoint_count": 1,
-      "last_intent_ts": 1795797391,
+      "last_intent_ts": 1796231469,
       "validated_intents": 1,
-      "pause_count": 0
+      "reduce_only_intents": 0,
+      "pause_count": 0,
+      "op_revoke_count": 0,
+      "pending_admin": null,
+      "pending_admin_eta": 0,
+      "pda_seed_key": "3pcmw8VQooZne1LehScj8FoWjtRF9nJqNfD8h8c5VmmY"
     },
     "live_svm_security_proofs": {
       "durable_nonce_advance_nonce_rejection": {
-        "label": "Real Durable-Nonce TX (ix[0]=AdvanceNonceAccount + ix[1]=ValidateExecutionIntent)",
+        "label": "Real Durable-Nonce TX (ix[0]=AdvanceNonceAccount + ix[1]=0x06 OPEN)",
         "nonce_account": "5suDy8doZzyvFfCmmicYEZ2adQwqtMBVhqx32A1WpNb",
-        "nonce_create_tx": "3bE5c1giZtaFSgzZU3Fi5V7bmKGceJ41ABMtPFhqUXQd87WF4bXgHkAi4ULJMhhX8Gb2tUC9sL7nrW8V9BisCMvw",
+        "nonce_create_tx": null,
         "durable_nonce_blockhash": "3yzgM8BYxzxTwCw4pNxNJ1S6GETNGqu3J2ZQXhNepGf9",
         "expected_error_code": 6003,
         "expected_error_name": "ERR_DURABLE_NONCE_FORBIDDEN",
+        "expected_outcome": "Custom(6003)",
         "svm_err": {
           "InstructionError": [
             1,
@@ -112,38 +126,44 @@
             }
           ]
         },
-        "units_consumed": 2833,
+        "units_consumed": 1522,
         "logs": [
           "Program 11111111111111111111111111111111 invoke [1]",
           "Program 11111111111111111111111111111111 success",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 2683 of 202850 compute units",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq failed: custom program error: 0x1773"
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 1372 of 202850 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x1773"
         ],
         "rejected_as_expected": true
       },
       "pacifica_1034bps_vacuum_spread_rejection": {
-        "label": "2026-02-02 Pacifica 1,034 bps Ask-Book Vacuum Spread",
+        "label": "2026-02-02 Pacifica 1,034 bps Ask-Book Vacuum Spread (0x05 + 0x06 OPEN)",
         "expected_error_code": 6014,
+        "expected_outcome": "Custom(6014)",
         "svm_err": {
           "InstructionError": [
-            0,
+            1,
             {
               "Custom": 6014
             }
           ]
         },
-        "units_consumed": 4979,
+        "units_consumed": 8732,
         "logs": [
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 4979 of 200000 compute units",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq failed: custom program error: 0x177e"
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program log: BGG2 checkpoint=2 prob_bps=7500 spread_bps=2 basis_bps=-5",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 4964 of 400000 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 3768 of 395036 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x177e"
         ],
         "rejected_as_expected": true
       },
       "legacy_drift_venue_hard_block": {
-        "label": "Legacy Drift Protocol Venue Bitmask (1 << 2)",
+        "label": "Legacy Drift Protocol Venue Bitmask (1 << 2, Blocked Before Checkpoint)",
         "expected_error_code": 6012,
+        "expected_outcome": "Custom(6012)",
         "svm_err": {
           "InstructionError": [
             0,
@@ -152,17 +172,18 @@
             }
           ]
         },
-        "units_consumed": 4959,
+        "units_consumed": 3355,
         "logs": [
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 4959 of 200000 compute units",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq failed: custom program error: 0x177c"
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 3355 of 200000 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x177c"
         ],
         "rejected_as_expected": true
       },
       "jupiter_perps_short_trap_hard_block": {
-        "label": "Jupiter Perps Short-Borrow Trap Bitmask (1 << 4)",
+        "label": "Jupiter Perps Short-Borrow Trap Bitmask (1 << 4, Blocked Before Checkpoint)",
         "expected_error_code": 6012,
+        "expected_outcome": "Custom(6012)",
         "svm_err": {
           "InstructionError": [
             0,
@@ -171,36 +192,42 @@
             }
           ]
         },
-        "units_consumed": 4959,
+        "units_consumed": 3355,
         "logs": [
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 4959 of 200000 compute units",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq failed: custom program error: 0x177c"
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 3355 of 200000 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x177c"
         ],
         "rejected_as_expected": true
       },
       "sub_2000_sizing_floor_rejection": {
-        "label": "Sub-$2,000 Sizing Floor ($500 Account)",
+        "label": "Sub-$2,000 Sizing Floor ($500 Account, 0x05 + 0x06 OPEN)",
         "expected_error_code": 6018,
+        "expected_outcome": "Custom(6018)",
         "svm_err": {
           "InstructionError": [
-            0,
+            1,
             {
               "Custom": 6018
             }
           ]
         },
-        "units_consumed": 4975,
+        "units_consumed": 8709,
         "logs": [
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 4975 of 200000 compute units",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq failed: custom program error: 0x1782"
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program log: BGG2 checkpoint=2 prob_bps=7500 spread_bps=2 basis_bps=-5",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 4964 of 400000 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 3745 of 395036 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x1782"
         ],
         "rejected_as_expected": true
       },
       "spoofed_instructions_sysvar_rejection": {
-        "label": "Spoofed Instructions Sysvar Account",
+        "label": "Spoofed Instructions Sysvar Account (Zero-Copy Guard)",
         "expected_error_code": 6002,
+        "expected_outcome": "Custom(6002)",
         "svm_err": {
           "InstructionError": [
             0,
@@ -209,17 +236,18 @@
             }
           ]
         },
-        "units_consumed": 1334,
+        "units_consumed": 1016,
         "logs": [
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 1334 of 200000 compute units",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq failed: custom program error: 0x1772"
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 1016 of 200000 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x1772"
         ],
         "rejected_as_expected": true
       },
       "distant_deadline_replay_window_rejection": {
         "label": "Overly Distant Deadline (valid_until_ts = now + 600s > 300s)",
         "expected_error_code": 6005,
+        "expected_outcome": "Custom(6005)",
         "svm_err": {
           "InstructionError": [
             0,
@@ -228,16 +256,16 @@
             }
           ]
         },
-        "units_consumed": 2885,
+        "units_consumed": 1436,
         "logs": [
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 2885 of 200000 compute units",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq failed: custom program error: 0x1775"
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 1436 of 200000 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x1775"
         ],
         "rejected_as_expected": true
       },
       "timelocked_propose_premature_execute_rejection": {
-        "label": "0x01 ProposePolicyChange + 0x02 Premature Execute (48h Timelock)",
+        "label": "0x01 ProposePolicyChange (76B) + 0x02 Premature Execute (48h Timelock)",
         "expected_error_code": 6011,
         "expected_outcome": "Custom(6011)",
         "svm_err": {
@@ -248,20 +276,20 @@
             }
           ]
         },
-        "units_consumed": 13029,
+        "units_consumed": 8108,
         "logs": [
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
-          "Program log: BGG1 policy proposed eta=1795971230",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 7114 of 400000 compute units",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq success",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 5915 of 392886 compute units",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq failed: custom program error: 0x177b"
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program log: BGG2 policy proposed eta=1796404476",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 4680 of 400000 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 3428 of 395320 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x177b"
         ],
         "rejected_as_expected": true
       },
       "emergency_pause_blocks_execution_intent": {
-        "label": "0x04 Freeze-Only EmergencyPause -> Blocks 0x06 ValidateExecutionIntent",
+        "label": "0x04 Freeze-Only EmergencyPause -> Blocks 0x06 OPEN Intent",
         "expected_error_code": 6007,
         "expected_outcome": "Custom(6007)",
         "svm_err": {
@@ -272,60 +300,361 @@
             }
           ]
         },
-        "units_consumed": 12423,
+        "units_consumed": 7403,
         "logs": [
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
-          "Program log: BGG1 emergency pause count=1",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 6479 of 400000 compute units",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq success",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 5944 of 393521 compute units",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq failed: custom program error: 0x1777"
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program log: BGG2 emergency pause count=1",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 3930 of 400000 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 3473 of 396070 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x1777"
         ],
         "rejected_as_expected": true
       },
       "timelocked_propose_and_cancel_pass": {
-        "label": "0x01 ProposePolicyChange -> 0x03 CancelPolicyChange (End-to-End Pass)",
+        "label": "0x01 ProposePolicyChange (76B) -> 0x03 CancelPolicyChange (PASS)",
         "expected_error_code": null,
         "expected_outcome": "PASS",
         "svm_err": null,
-        "units_consumed": 13138,
+        "units_consumed": 8211,
         "logs": [
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
-          "Program log: BGG1 policy proposed eta=1795971233",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 7114 of 400000 compute units",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq success",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
-          "Program log: BGG1 policy proposal cancelled",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 6024 of 392886 compute units",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq success"
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program log: BGG2 policy proposed eta=1796404478",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 4680 of 400000 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program log: BGG2 policy proposal cancelled",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 3531 of 395320 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success"
         ],
         "rejected_as_expected": true
       },
       "dust_griefing_prefunded_pda_init_pass": {
-        "label": "Dust-Griefing Defense (1-Lamport Pre-Funded PDA -> CPI Transfer+Allocate+Assign)",
+        "label": "Dust-Griefing Defense (1-Lamport Pre-Funded BGG2 PDA -> CPI Transfer+Allocate+Assign)",
         "expected_error_code": null,
         "expected_outcome": "PASS",
         "svm_err": null,
-        "units_consumed": 12041,
+        "units_consumed": 15958,
         "logs": [
           "Program 11111111111111111111111111111111 invoke [1]",
           "Program 11111111111111111111111111111111 success",
           "Program 11111111111111111111111111111111 invoke [1]",
           "Program 11111111111111111111111111111111 success",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
           "Program 11111111111111111111111111111111 invoke [2]",
           "Program 11111111111111111111111111111111 success",
           "Program 11111111111111111111111111111111 invoke [2]",
           "Program 11111111111111111111111111111111 success",
           "Program 11111111111111111111111111111111 invoke [2]",
           "Program 11111111111111111111111111111111 success",
-          "Program log: BGG1 initialized bump=255 min_usd=2000",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq consumed 11741 of 205700 compute units",
-          "Program CWnx1ACuHfwA1QEtxpgdrMrWsXfCy3eF6Nx4HshCHvq success"
+          "Program log: BGG2 initialized bump=252 min_usd=2000 min_cp_prob=5000 max_cp_age=3600",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 15658 of 205700 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success"
         ],
         "rejected_as_expected": true
+      },
+      "checkpoint_stale_or_missing_rejection": {
+        "label": "Uncheckpointed Guardian OPEN Rejection -> Custom(6021) (Stale 6022 activates >3,600s post-0x05)",
+        "expected_error_code": 6021,
+        "expected_outcome": "Custom(6021)",
+        "svm_err": {
+          "InstructionError": [
+            2,
+            {
+              "Custom": 6021
+            }
+          ]
+        },
+        "units_consumed": 11371,
+        "logs": [
+          "Program 11111111111111111111111111111111 invoke [1]",
+          "Program 11111111111111111111111111111111 success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program 11111111111111111111111111111111 invoke [2]",
+          "Program 11111111111111111111111111111111 success",
+          "Program log: BGG2 initialized bump=255 min_usd=2000 min_cp_prob=5000 max_cp_age=3600",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 7403 of 402850 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 3818 of 395447 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x1785"
+        ],
+        "rejected_as_expected": true
+      },
+      "checkpoint_low_regime_prob_rejection": {
+        "label": "Low 7d Regime Probability (0x05 prob=3500 < 5000 -> 0x06 OPEN Custom 6023)",
+        "expected_error_code": 6023,
+        "expected_outcome": "Custom(6023)",
+        "svm_err": {
+          "InstructionError": [
+            1,
+            {
+              "Custom": 6023
+            }
+          ]
+        },
+        "units_consumed": 8686,
+        "logs": [
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program log: BGG2 checkpoint=2 prob_bps=3500 spread_bps=2 basis_bps=-5",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 4964 of 400000 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 3722 of 395036 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x1787"
+        ],
+        "rejected_as_expected": true
+      },
+      "emergency_pause_reduce_only_unwind_pass": {
+        "label": "0x04 EmergencyPause -> 0x06 ValidateExecutionIntent(REDUCE_ONLY, mode=1) PASS",
+        "expected_error_code": null,
+        "expected_outcome": "PASS",
+        "svm_err": null,
+        "units_consumed": 8154,
+        "logs": [
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program log: BGG2 emergency pause count=1",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 3930 of 400000 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program log: BGG2 intent_reduce_only=1 venue=1",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 4224 of 396070 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success"
+        ],
+        "rejected_as_expected": true
+      },
+      "revoke_operator_blocks_subsequent_intent": {
+        "label": "0x07 Instant RevokeOperator (0s Timelock) -> Blocks Revoked Operator 0x06 (Custom 6006)",
+        "expected_error_code": 6006,
+        "expected_outcome": "Custom(6006)",
+        "svm_err": {
+          "InstructionError": [
+            3,
+            {
+              "Custom": 6006
+            }
+          ]
+        },
+        "units_consumed": 15560,
+        "logs": [
+          "Program 11111111111111111111111111111111 invoke [1]",
+          "Program 11111111111111111111111111111111 success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program 11111111111111111111111111111111 invoke [2]",
+          "Program 11111111111111111111111111111111 success",
+          "Program log: BGG2 initialized bump=255 min_usd=2000 min_cp_prob=5000 max_cp_age=3600",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 7402 of 602850 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program log: BGG2 operator revoked count=1",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 4294 of 595448 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 3714 of 591154 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x1776"
+        ],
+        "rejected_as_expected": true
+      },
+      "admin_transfer_propose_premature_accept_and_cancel": {
+        "label": "0x08 ProposeAdminTransfer + 0x09 Premature AcceptAdminTransfer (48h Timelock -> Custom 6011)",
+        "expected_error_code": 6011,
+        "expected_outcome": "Custom(6011)",
+        "svm_err": {
+          "InstructionError": [
+            1,
+            {
+              "Custom": 6011
+            }
+          ]
+        },
+        "units_consumed": 7638,
+        "logs": [
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program log: BGG2 admin transfer proposed eta=1796404485",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 4138 of 400000 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 3500 of 395862 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x177b"
+        ],
+        "rejected_as_expected": true,
+        "cancel_subproof_passed": true
+      },
+      "vault_allocate_vacuum_spread_rejection": {
+        "label": "0x12 VaultAllocate Shared Open Gate Vacuum Spread Rejection (1034 bps -> Custom 6014)",
+        "expected_error_code": 6014,
+        "expected_outcome": "Custom(6014)",
+        "svm_err": {
+          "InstructionError": [
+            1,
+            {
+              "Custom": 6014
+            }
+          ]
+        },
+        "units_consumed": 10016,
+        "logs": [
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program log: BGG2 checkpoint=2 prob_bps=7500 spread_bps=2 basis_bps=-5",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 4964 of 400000 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 5052 of 395036 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x177e"
+        ],
+        "rejected_as_expected": true
+      },
+      "vault_lifecycle_loss_return_vesting_and_withdraw": {
+        "label": "Full SPL BGV2 Lifecycle (0x10->0x11->0x12->Paused 0x15/6033->0x13(+yield)->0x14 6026 Vesting Block->Post-Vesting PASS)",
+        "expected_error_code": 6026,
+        "expected_outcome": "Custom(6026) while vesting -> PASS post-vesting",
+        "svm_err": {
+          "InstructionError": [
+            1,
+            {
+              "Custom": 6026
+            }
+          ]
+        },
+        "units_consumed": 20850,
+        "logs": [
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [2]",
+          "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA consumed 105 of 390540 compute units",
+          "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA success",
+          "Program log: BGV2 return amount=100000 allocated_raw=0 managed_liquid=15600000 locked_yield=100000",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 11512 of 400000 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 9338 of 388488 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x178a"
+        ],
+        "paused_realize_loss_passed": true,
+        "loss_exceeds_allocated_6033_rejected": true,
+        "txs": {
+          "init_and_deposit": "5yYwjYfgewtRBk7GZ1xqUyM467x7WDx4wvuWPpUY62BG3MB4PSsFCaAMwpqHDxgtkF6qrwDV4ND75xrKdkpUCNjF",
+          "allocate": "3aBxuZg4Aye6gMR8qqNebiWj7N23sNWfA3uPWYCa8LNQe3FwPu2XEPMdCW23e6zU3c8Fp3CrSbvTWBTZn9vNrogg",
+          "return_yield": "5k5kpgytjHU4NfxwpnQSyW2JfWbryUhMmDXtkY8skcVrwWDxdjnFMTLwxuizsJRU2uSKiDPC4LrjSsSwXmdnAwfT",
+          "withdraw": "2rtyiv9g3XoZdbgj8vzMwrHfPKyGDdn6Ybe4yZLs4HiCaja1JswaVzLfLY2hn7ee7G8qcaJjUon2GWhuJBTfRF8a"
+        },
+        "rejected_as_expected": true
+      },
+      "market_resolve_auth_and_carry_consistency_rejection": {
+        "label": "0x22 ResolveMarket Active Non-Admin Operator Rejection (Custom 6006)",
+        "expected_error_code": 6006,
+        "expected_outcome": "Custom(6006)",
+        "svm_err": {
+          "InstructionError": [
+            5,
+            {
+              "Custom": 6006
+            }
+          ]
+        },
+        "units_consumed": 26327,
+        "logs": [
+          "Program 11111111111111111111111111111111 invoke [1]",
+          "Program 11111111111111111111111111111111 success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program 11111111111111111111111111111111 invoke [2]",
+          "Program 11111111111111111111111111111111 success",
+          "Program log: BGG2 initialized bump=255 min_usd=2000 min_cp_prob=5000 max_cp_age=3600",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 7402 of 805850 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success",
+          "Program 11111111111111111111111111111111 invoke [1]",
+          "Program 11111111111111111111111111111111 success",
+          "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA invoke [1]",
+          "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA consumed 233 of 798298 compute units",
+          "Program TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program 11111111111111111111111111111111 invoke [2]",
+          "Program 11111111111111111111111111111111 success",
+          "Program log: BGM2 created id=1 close_ts=1796231635 resolve_ts=1796231695",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 14216 of 798065 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz success",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 4176 of 783849 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x1776"
+        ],
+        "rejected_as_expected": true,
+        "mismatched_carry_rejected": true
+      },
+      "market_lifecycle_bet_resolve_claim_and_double_claim": {
+        "label": "Full SPL BGM2 Lifecycle (0x20->0x21(fresh+top-up)->0x22(PASS)->0x23(PASS)->Double-Claim 6031)",
+        "expected_error_code": 6031,
+        "expected_outcome": "Custom(6031)",
+        "svm_err": {
+          "InstructionError": [
+            0,
+            {
+              "Custom": 6031
+            }
+          ]
+        },
+        "units_consumed": 10109,
+        "logs": [
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz invoke [1]",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz consumed 10109 of 200000 compute units",
+          "Program BV6FU9U56yQ8EpUgiKKoF58FnVcJmampqyFSefBdNMQz failed: custom program error: 0x178f"
+        ],
+        "rejected_as_expected": true,
+        "txs": {
+          "create_and_bets": "4mfjmw9io6icAZp9V9PUWihFqcABPTafDwxU4YR1NTD9hpBAsM9vtQmfRwmTZz9dNhDFMFV389nYJxfgCguQi9i4",
+          "resolve_and_claim": "3R1Ld5dFP2emqksPZakGpeQyERxNydpK7LXrgnmvnQzz4MMtUgTXZTMyFtfy7syuDVYp4bw7nmbL8TYfn35ewb17"
+        }
       }
+    },
+    "test_spl_mint": "J7DEmUESXKy11LQ8t4UvWdgVWoNSpYDV3WrEUj6AQRJi",
+    "vault_pda": "75wwXYSCtparXQ2fXdm5UVhJCfEQgVbNxYjJn3vqckTZ",
+    "vault_pda_explorer_url": "https://explorer.solana.com/address/75wwXYSCtparXQ2fXdm5UVhJCfEQgVbNxYjJn3vqckTZ?cluster=devnet",
+    "receipt_pda": "9qsENTycc8gobRyqFC6iyw26sizHT3cuqkqSVWexvSd",
+    "decoded_vault_pda_state": {
+      "magic": "BGV2",
+      "version": 2,
+      "bump": 255,
+      "decimals": 6,
+      "guardian": "rHTxhweo5VWPz2NzrXKYfswfXz1zvVY7QN8oRiJ4bh1",
+      "mint": "J7DEmUESXKy11LQ8t4UvWdgVWoNSpYDV3WrEUj6AQRJi",
+      "token_account": "DjJK5oEJXaA4oadauQZzDTd5LxtZ4BcTzvaEuwq9omLs",
+      "allowed_venue_dest": "E3rQNiuxMJXwBpm3iB3aLUoKVsA5fEob2TR3PrC6AKi7",
+      "max_allocation_raw": 20000000,
+      "total_shares": 7500000000,
+      "allocated_raw": 0,
+      "realized_yield_raw": 500000,
+      "deposit_count": 2,
+      "allocate_count": 1,
+      "withdraw_count": 1,
+      "managed_liquid_raw": 7750001,
+      "locked_yield_raw": 0,
+      "yield_lock_ts": 0,
+      "yield_vesting_secs": 3
+    },
+    "market_pda": "8gVGgaBSXdMvj3SbbziWxyQ1pb12Qy5EMQY8J19Njy3w",
+    "market_pda_explorer_url": "https://explorer.solana.com/address/8gVGgaBSXdMvj3SbbziWxyQ1pb12Qy5EMQY8J19Njy3w?cluster=devnet",
+    "position_pda": "7sc6D99esdwep3ML16qEQntvoaQCTMXNeBy2Rpvet1MV",
+    "decoded_market_pda_state": {
+      "magic": "BGM2",
+      "version": 2,
+      "bump": 255,
+      "decimals": 6,
+      "outcome": 1,
+      "outcome_name": "YES",
+      "guardian": "rHTxhweo5VWPz2NzrXKYfswfXz1zvVY7QN8oRiJ4bh1",
+      "mint": "J7DEmUESXKy11LQ8t4UvWdgVWoNSpYDV3WrEUj6AQRJi",
+      "escrow_token_account": "8tNu6vqE2eYvDjM6QDoEFTv2h8FX5oDZWGjhnj77tYN9",
+      "market_id": 1796231488,
+      "close_ts": 1796231569,
+      "resolve_ts": 1796231574,
+      "yes_pool": 2000000,
+      "no_pool": 1000000,
+      "claimed_raw": 3000000,
+      "target_carry_bps": 409,
+      "realized_carry_bps": 587,
+      "resolved_at_ts": 1796231579,
+      "bet_count": 2,
+      "claim_count": 1,
+      "question_hash_hex": "e13c1a35060135b3fd7219a3f8ff00249fc00d67f75072409fc4297de9e52327"
     }
   },
   "all_checks_passed": true
