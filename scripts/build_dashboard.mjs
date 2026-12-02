@@ -714,7 +714,7 @@ export function renderBasisGuardHtml(payload) {
           ['Dec 1 Live Jupiter JitoSOL/USDC Curve', '$1k: 0.71 | $10k: 1.26 | $35k: 1.66 | $50k: 2.11 | $100k: 2.64 bps 1-way'],
           ['Zero Fake Asymptote Extrapolation', 'Deleted all 6 asymptote bonuses; $50k uses real $35k Jupiter + 24h $50k L2 sweep impact'],
           ['Same-Tier Vacuum Stress Audit', 'Fixed vacuumProtected to strict taker-vs-taker comparison (pure circuit-breaker alpha)'],
-          ['Zero-Dep Browser Verification', 'Live 13-account Mainnet RPC refresh + Devnet PDA Explorer + Walletless 6-button SVM attack simulator'],
+          ['Zero-Dep Browser Verification', 'Live 13-account Mainnet RPC refresh + Devnet PDA Explorer + Walletless 8-button SVM simulator (BGG2/BGV2/BGM2)'],
         ],
       },
     ];
@@ -1212,7 +1212,7 @@ export function renderBasisGuardHtml(payload) {
   }
 
   // -------------------------------------------------------------------------
-  // Section 3: Devnet Verification Summary + Live PDA Explorer + 6-Button Simulator
+  // Section 3: Devnet Verification Summary + Live PDA Explorer + 8-Button Simulator
   // -------------------------------------------------------------------------
   function renderDevnetGuardian() {
     const grid = document.getElementById('devnet-guardian-grid');
@@ -1478,7 +1478,7 @@ export function renderBasisGuardHtml(payload) {
     }
   }
 
-  // Walletless Legacy TX Builder & 6-Button Devnet SVM Simulator
+  // Walletless Legacy TX Builder & 8-Button Devnet SVM Simulator
   function encodeIx05(validUntilTs, probBps, spreadBps, basisBps, venueMask) {
     const b = new Uint8Array(17);
     const dv = new DataView(b.buffer);
