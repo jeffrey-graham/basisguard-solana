@@ -1,7 +1,7 @@
 {
   "schema": "sol-trading-lab/basisguard-onchain-oracle/v1",
-  "captured_at_utc": "2026-11-27T14:55:55.456Z",
-  "atomic_slot": 474591367,
+  "captured_at_utc": "2026-12-02T17:55:19.169Z",
+  "atomic_slot": 476659997,
   "slot_skew_slots": 0,
   "rpc_fetch_method": "getMultipleAccounts",
   "wallet_spend_usd": 0,
@@ -11,100 +11,100 @@
     "https://api.mainnet-beta.solana.com",
     "https://solana-rpc.publicnode.com"
   ],
-  "elapsed_ms": 11099,
-  "rss_mib": 58.52,
+  "elapsed_ms": 5322,
+  "rss_mib": 60.19,
   "traffic_lights": {
     "kamino_usdc_hurdle": {
       "status": "GREEN",
-      "headline": "4.09% Supply / 5.74% Borrow"
+      "headline": "4.20% Supply / 5.81% Borrow"
     },
     "jitosol_staking_leg": {
       "status": "GREEN",
-      "headline": "4.75% APY @ 340.69 ep/yr (4.73% live)"
+      "headline": "4.73% APY @ 340.69 ep/yr (4.72% live)"
     },
     "pacifica_squads_por": {
       "status": "GREEN",
-      "headline": "$22.50M On-Chain PoR (0.2335% vs DefiLlama)"
+      "headline": "$22.00M On-Chain PoR (0.0097% vs DefiLlama)"
     },
     "jupiter_perps_short_trap": {
       "status": "RED",
-      "headline": "TRAP: -6.13% APR Short Borrow"
+      "headline": "TRAP: -5.26% APR Short Borrow"
     },
     "drift_legacy_freeze": {
       "status": "RED",
-      "headline": "FROZEN 239.85d since 2026-04-01 (0xfe)"
+      "headline": "FROZEN 244.97d since 2026-04-01 (0xfe)"
     },
     "velocity_dex_status": {
       "status": "RED",
-      "headline": "RESTRICTED / ILLIQUID ($41.0k 24h SOL Vol)"
+      "headline": "RESTRICTED / ILLIQUID ($6.4k 24h SOL Vol)"
     }
   },
   "kamino": {
     "USDC": {
       "pubkey": "D6q6wuQSrifJKZYpR1M8R4YawnLDtDsMmWM1NbBmgJ59",
-      "slot": 474591367,
+      "slot": 476659997,
       "label": "USDC",
-      "last_update_slot": 474591358,
+      "last_update_slot": 476659891,
       "liquidity_mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
       "mint_decimals": 6,
-      "market_price_usd": 0.999954,
-      "market_price_ts": 1795791299,
-      "available_amount": 20242408.602434,
-      "borrowed_amount": 143670398.985603,
-      "accumulated_protocol_fees": 39449.40817,
-      "total_supply": 163873358.179867,
-      "total_supply_usd": 163865887.19,
-      "utilization_pct": 87.6716,
+      "market_price_usd": 0.999761,
+      "market_price_ts": 1796234040,
+      "available_amount": 18572970.949871,
+      "borrowed_amount": 146674937.892712,
+      "accumulated_protocol_fees": 1477.189816,
+      "total_supply": 165246431.652767,
+      "total_supply_usd": 165206893.14,
+      "utilization_pct": 88.7613,
       "host_fixed_interest_rate_bps": 50,
       "interest_accrual_mode": "timestamp",
       "slot_rate_factor": 1,
       "protocol_take_rate_pct": 10,
       "loan_to_value_pct": 80,
       "liquidation_threshold_pct": 90,
-      "curve_borrow_rate_bps": 508.4953,
-      "borrow_apr_pct": 5.585,
-      "borrow_apy_pct": 5.7439,
-      "supply_apr_pct": 4.0123,
-      "supply_apy_pct": 4.0938,
+      "curve_borrow_rate_bps": 514.8157,
+      "borrow_apr_pct": 5.6482,
+      "borrow_apy_pct": 5.8107,
+      "supply_apr_pct": 4.1126,
+      "supply_apy_pct": 4.1984,
       "api_reconciliation": {
-        "api_supply_apy_pct": 4.0938,
-        "api_borrow_apy_pct": 5.7439,
-        "supply_diff_bps": 0,
-        "borrow_diff_bps": 0,
-        "supply_reconciled_within_0_2_bps": true,
-        "borrow_reconciled": true,
-        "reconciled_within_0_2_bps": true
+        "api_supply_apy_pct": 4.1793,
+        "api_borrow_apy_pct": 5.7986,
+        "supply_diff_bps": 1.91,
+        "borrow_diff_bps": 1.21,
+        "supply_reconciled_within_0_2_bps": false,
+        "borrow_reconciled": false,
+        "reconciled_within_0_2_bps": false
       }
     },
     "SOL": {
       "pubkey": "d4A2prbA2whesmvHaL88BH6Ewn5N4bTSU2Ze8P6Bc4Q",
-      "slot": 474591367,
+      "slot": 476659997,
       "label": "SOL",
-      "last_update_slot": 474591300,
+      "last_update_slot": 476659771,
       "liquidity_mint": "So11111111111111111111111111111111111111112",
       "mint_decimals": 9,
-      "market_price_usd": 70.860476,
-      "market_price_ts": 1795791318,
-      "available_amount": 314081.738812,
-      "borrowed_amount": 2193383.377068,
-      "accumulated_protocol_fees": 426.911067,
-      "total_supply": 2507038.204814,
-      "total_supply_usd": 177649921.69,
-      "utilization_pct": 87.489,
+      "market_price_usd": 72.046896,
+      "market_price_ts": 1796234015,
+      "available_amount": 369677.437713,
+      "borrowed_amount": 2185408.885797,
+      "accumulated_protocol_fees": 14.569464,
+      "total_supply": 2555071.754046,
+      "total_supply_usd": 184084987.83,
+      "utilization_pct": 85.5322,
       "host_fixed_interest_rate_bps": 0,
       "interest_accrual_mode": "timestamp",
       "slot_rate_factor": 1,
       "protocol_take_rate_pct": 15,
       "loan_to_value_pct": 74,
       "liquidation_threshold_pct": 80,
-      "curve_borrow_rate_bps": 464.3969,
-      "borrow_apr_pct": 4.644,
-      "borrow_apy_pct": 4.7535,
-      "supply_apr_pct": 3.4535,
-      "supply_apy_pct": 3.5138,
+      "curve_borrow_rate_bps": 446.0026,
+      "borrow_apr_pct": 4.46,
+      "borrow_apy_pct": 4.561,
+      "supply_apr_pct": 3.2425,
+      "supply_apy_pct": 3.2957,
       "api_reconciliation": {
-        "api_supply_apy_pct": 3.5138,
-        "api_borrow_apy_pct": 4.7535,
+        "api_supply_apy_pct": 3.2957,
+        "api_borrow_apy_pct": 4.561,
         "supply_diff_bps": 0,
         "borrow_diff_bps": 0,
         "supply_reconciled_within_0_2_bps": true,
@@ -114,35 +114,35 @@
     },
     "JITOSOL": {
       "pubkey": "EVbyPKrHG6WBfm4dLxLMJpUDY43cCAcHSpV3KYjKsktW",
-      "slot": 474591367,
+      "slot": 476659997,
       "label": "JITOSOL",
-      "last_update_slot": 474591339,
+      "last_update_slot": 476659907,
       "liquidity_mint": "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",
       "mint_decimals": 9,
-      "market_price_usd": 93.09029,
-      "market_price_ts": 1795791286,
-      "available_amount": 813300.133839,
-      "borrowed_amount": 3854.447113,
-      "accumulated_protocol_fees": 2.580292,
-      "total_supply": 817152.000659,
-      "total_supply_usd": 76068916.85,
-      "utilization_pct": 0.4717,
+      "market_price_usd": 94.787128,
+      "market_price_ts": 1796234034,
+      "available_amount": 815807.201708,
+      "borrowed_amount": 3842.982132,
+      "accumulated_protocol_fees": 0.089769,
+      "total_supply": 819650.094071,
+      "total_supply_usd": 77692278,
+      "utilization_pct": 0.4689,
       "host_fixed_interest_rate_bps": 100,
       "interest_accrual_mode": "legacy_slot",
-      "slot_rate_factor": 2.32165,
+      "slot_rate_factor": 2.3275,
       "protocol_take_rate_pct": 20,
       "loan_to_value_pct": 65,
       "liquidation_threshold_pct": 73,
-      "curve_borrow_rate_bps": 3.5643,
-      "borrow_apr_pct": 2.4044,
-      "borrow_apy_pct": 2.4335,
+      "curve_borrow_rate_bps": 3.5489,
+      "borrow_apr_pct": 2.4101,
+      "borrow_apy_pct": 2.4394,
       "supply_apr_pct": 0.0003,
       "supply_apy_pct": 0.0003,
       "api_reconciliation": {
         "api_supply_apy_pct": 0.0003,
-        "api_borrow_apy_pct": 2.4377,
+        "api_borrow_apy_pct": 2.4489,
         "supply_diff_bps": 0,
-        "borrow_diff_bps": 0.42,
+        "borrow_diff_bps": 0.95,
         "supply_reconciled_within_0_2_bps": true,
         "borrow_reconciled": true,
         "reconciled_within_0_2_bps": true
@@ -151,33 +151,33 @@
   },
   "jito": {
     "pubkey": "Jito4APyf642JPZPx3hGc6WWJ8zPKtRbRs4P815Awbb",
-    "slot": 474591367,
+    "slot": 476659997,
     "account_type": 1,
     "pool_mint": "J1toso1uCk3RLmjorhTtrVwY9HJ7X8V9yYac6Y7kGCPn",
-    "total_sol": 10084850.0696,
-    "pool_token_supply_jitosol": 7676603.8608,
-    "last_update_epoch": 1098,
-    "exchange_rate_sol_per_jitosol": 1.31371245,
-    "prev_epoch_exchange_rate": 1.31353351,
-    "last_epoch_yield_bps": 1.3623,
-    "epochs_per_year_used": 339.2,
-    "implied_apy_pct": 4.7289,
-    "implied_apy_at_340_69_ep_yr_pct": 4.7502,
+    "total_sol": 10070218.7161,
+    "pool_token_supply_jitosol": 7660154.8971,
+    "last_update_epoch": 1103,
+    "exchange_rate_sol_per_jitosol": 1.31462338,
+    "prev_epoch_exchange_rate": 1.31444498,
+    "last_epoch_yield_bps": 1.3572,
+    "epochs_per_year_used": 340.05,
+    "implied_apy_pct": 4.7231,
+    "implied_apy_at_340_69_ep_yr_pct": 4.7322,
     "alpenglow_telemetry": {
       "samples_used": 20,
-      "slots_per_sec": 4.6433,
-      "epoch_duration_hours": 25.844,
-      "epochs_per_year": 339.2
+      "slots_per_sec": 4.655,
+      "epoch_duration_hours": 25.779,
+      "epochs_per_year": 340.05
     },
     "defillama_latest_apy_pct": 4.74
   },
   "pacifica": {
     "status": "GREEN",
-    "slot": 474591367,
+    "slot": 476659997,
     "hot_usdc_vault": {
       "pubkey": "72R843XwZxqWhsJceARQQTTbYtWy6Zw9et2YV4FpRHTa",
       "owner": "9Gdmhq4Gv1LnNMp7aiS1HSVd7pNnXNMsbuXALCQRmGjY",
-      "balance_usdc": 844634.99
+      "balance_usdc": 334034.42
     },
     "cold_squads_usdc_vault": {
       "pubkey": "FvGqozihHY4Mmh4Nmx2rkXnMDcumiXEbjxA9oRu3mUeJ",
@@ -186,43 +186,43 @@
     },
     "hot_sol_bridge": {
       "pubkey": "9sSr35zwnFTuv2kZ86i55sR9dqQLTG663homexrLYgYu",
-      "balance_sol": 2251.8517
+      "balance_sol": 2341.5658
     },
     "cold_sol_squads": {
       "pubkey": "8nFeyzTFhUXp11raJkSSvZWn9GXDjcrGq8LuzP9aKtg8",
       "balance_sol": 0.501
     },
-    "sol_price_usd": 70.9583,
-    "total_usdc_onchain": 22344634.99,
-    "total_sol_onchain": 2252.3527,
-    "total_onchain_tvl_usd": 22504458,
-    "cold_storage_share_pct": 95.54,
-    "defillama_tvl_usd": 22557122.83,
-    "reconciliation_diff_pct": 0.2335,
-    "reconciled_within_0_1_pct": false,
+    "sol_price_usd": 72.1811,
+    "total_usdc_onchain": 21834034.42,
+    "total_sol_onchain": 2342.0668,
+    "total_onchain_tvl_usd": 22003087.44,
+    "cold_storage_share_pct": 97.71,
+    "defillama_tvl_usd": 22000952.67,
+    "reconciliation_diff_pct": 0.0097,
+    "reconciled_within_0_1_pct": true,
     "flat_withdrawal_fee_usdc": 1,
     "jitosol_unified_margin_supported": false,
     "loan_pool": {
-      "utilization_pct": 0.1992,
+      "utilization_pct": 0.2556,
       "utilization_max_pct": 20,
-      "total_borrowed_usdc": 22755.6,
-      "total_borrowable_usdc": 11426270.62,
-      "borrow_rate_apy_pct": 1.03,
+      "total_borrowed_usdc": 26117,
+      "total_borrowable_usdc": 10217952.18,
+      "borrow_rate_apy_pct": 1.0371,
       "alarm": "GREEN"
     },
     "live_sol_perp": {
-      "oracle": 70.958253,
-      "mark": 70.933328,
+      "oracle": 72.181127,
+      "mark": 72.16,
       "funding_1h": 0.0000125,
       "funding_apr_pct": 10.95,
-      "open_interest_sol": 173953.5,
-      "volume_24h_usd": 27088394.77
+      "open_interest_sol": 174623.42,
+      "volume_24h_usd": 27407000.04
     }
   },
   "jupiter_perps": {
     "status": "RED",
     "trap_verdict": "SHORT_BORROW_FEE_TRAP",
-    "reason": "Shorts pay -6.132% APR continuous borrow fee (on-chain minRate=7000 dbps = 6.132% APR) plus 6 bps open fee — structurally negative EV for SOL cash-and-carry.",
+    "reason": "Shorts pay -5.256% APR continuous borrow fee (on-chain minRate=7000 dbps = 6.132% APR) plus 6 bps open fee — structurally negative EV for SOL cash-and-carry.",
     "usdc_custody": {
       "pubkey": "G18jKKXQwBbrHeiK3C9MRXhkHsLHf7XgCSisykV46EZa",
       "label": "USDC",
@@ -231,16 +231,16 @@
       "token_account": "WzWUoCmtVv7eqAbU3BfKPU3fhLP6CXR8NCJH78UK9VS",
       "decimals": 6,
       "is_stable": true,
-      "fees_reserves": 2993.3201,
-      "owned_amount": 94113244.03,
-      "locked_amount": 21029279.23,
-      "custody_utilization_pct": 22.34,
+      "fees_reserves": 113.0461,
+      "owned_amount": 91987958.1,
+      "locked_amount": 13108539.11,
+      "custody_utilization_pct": 14.25,
       "min_hourly_borrow_dbps": 7000,
       "min_hourly_borrow_rate_pct": 0.0007,
       "min_borrow_apr_pct": 6.132,
-      "cumulative_interest_rate_raw": "1085638702575275677",
-      "last_update_ts": 1795791348,
-      "last_update_utc": "2026-11-27T14:55:48.000Z"
+      "cumulative_interest_rate_raw": "1086565862668487729",
+      "last_update_ts": 1796234102,
+      "last_update_utc": "2026-12-02T17:55:02.000Z"
     },
     "sol_custody": {
       "pubkey": "7xS2gz2bTp3fwCC7knJvUWTEU9Tycczu6VhJYKgi1wdz",
@@ -250,29 +250,29 @@
       "token_account": "BUvduFTd2sWFagCunBPLupG8fBTJqweLw9DuhruNFSCm",
       "decimals": 9,
       "is_stable": false,
-      "fees_reserves": 37.0083,
-      "owned_amount": 4567552.26,
-      "locked_amount": 445852.74,
-      "custody_utilization_pct": 9.76,
+      "fees_reserves": 0.4515,
+      "owned_amount": 4702323.26,
+      "locked_amount": 461782.06,
+      "custody_utilization_pct": 9.82,
       "min_hourly_borrow_dbps": 0,
       "min_hourly_borrow_rate_pct": 0,
       "min_borrow_apr_pct": 0,
       "cumulative_interest_rate_raw": "1000000000000000000",
-      "last_update_ts": 1795791348,
-      "last_update_utc": "2026-11-27T14:55:48.000Z"
+      "last_update_ts": 1796234102,
+      "last_update_utc": "2026-12-02T17:55:02.000Z"
     },
     "perps_api_crosscheck": {
-      "short_borrow_rate_pct_per_hour": 0.0007,
-      "short_borrow_apr_pct": 6.132,
-      "short_utilization_pct": 64.58,
+      "short_borrow_rate_pct_per_hour": 0.0006,
+      "short_borrow_apr_pct": 5.256,
+      "short_utilization_pct": 59.67,
       "open_fee_bps": 6,
-      "matches_onchain_min_rate": true
+      "matches_onchain_min_rate": false
     }
   },
   "drift": {
     "status": "RED",
     "verdict": "FROZEN_EXPLOITED_2026_04_01",
-    "reason": "Legacy Drift PerpMarket[0] last on-chain update 2026-04-01T18:31:47.000Z (239.85 days stale) and State.exchangeStatus=0xfe (WITHDRAW_PAUSED, AMM_PAUSED, FILL_PAUSED, LIQ_PAUSED, FUNDING_PAUSED, SETTLE_PNL_PAUSED, AMM_IMMEDIATE_FILL_PAUSED).",
+    "reason": "Legacy Drift PerpMarket[0] last on-chain update 2026-04-01T18:31:47.000Z (244.97 days stale) and State.exchangeStatus=0xfe (WITHDRAW_PAUSED, AMM_PAUSED, FILL_PAUSED, LIQ_PAUSED, FUNDING_PAUSED, SETTLE_PNL_PAUSED, AMM_IMMEDIATE_FILL_PAUSED).",
     "perp_market_0": {
       "pubkey": "8UJgxaiQx5nTrdDgph5FiahMmzduuLTLf5WmsPegYA6W",
       "oracle": "3m6i4RFWEDw2Ft4tFHPJtYgmpPe21k56M3FHeWYrgGBz",
@@ -282,8 +282,8 @@
       "last_funding_rate_utc": "2026-04-01T18:00:00.000Z",
       "last_mark_twap_ts": 1775068305,
       "last_trade_ts": 1775068305,
-      "frozen_hours": 5756.4,
-      "frozen_days": 239.85,
+      "frozen_hours": 5879.39,
+      "frozen_days": 244.97,
       "is_frozen": true
     },
     "state": {
@@ -305,14 +305,14 @@
   "velocity": {
     "status": "RED",
     "verdict": "DEPOSITS_PAUSED_AND_ILLIQUID",
-    "reason": "Following the Nov 25, 2026 self-liquidation insurance fund bug, new accounts/deposits remain restricted and SOL-PERP 24h volume is only $40992.78 (< $5M institutional floor) — hard-blocked.",
+    "reason": "Following the Nov 25, 2026 self-liquidation insurance fund bug, new accounts/deposits remain restricted and SOL-PERP 24h volume is only $6376.12 (< $5M institutional floor) — hard-blocked.",
     "program_id": "vELoC1audYbSYVRXn1vPaV8Axoa9oU6BYmNGZZBDZ1P",
     "state_pubkey": "2etx5NvPNxeMZ7EfHE6GjJfW2imRYEUANehNS1WB4CVW",
     "state_bytes": 1752,
     "state_discriminator_valid": true,
-    "sol_perp_24h_volume_usd": 40992.78,
-    "sol_perp_oi_long_sol": 1863.15,
-    "sol_perp_oi_short_sol": -1964.42,
-    "usdt_deposits_usd": 2142569
+    "sol_perp_24h_volume_usd": 6376.12,
+    "sol_perp_oi_long_sol": 1889.71,
+    "sol_perp_oi_short_sol": -1908.68,
+    "usdt_deposits_usd": 1347863
   }
 }

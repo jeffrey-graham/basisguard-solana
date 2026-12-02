@@ -1,10 +1,10 @@
 {
   "name": "basisguard-solana",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "private": false,
   "type": "module",
   "license": "MIT",
-  "description": "BasisGuard — Atomic Solana Mainnet solvency oracle, regime-gated zero-LVR JitoSOL carry engine, Stage-2 dual-WebSocket shadow verifier, and hardened on-chain Solana SBFv3 Policy Guardian.",
+  "description": "BasisGuard v2 — Solana-native JitoSOL + Pacifica perp carry vault (BGV2), on-chain risk guardian (BGG2), funding-regime prediction market (BGM2), and walletless RPC control plane.",
   "engines": {
     "node": ">=22.0.0"
   },

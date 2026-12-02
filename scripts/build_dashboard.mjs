@@ -274,7 +274,7 @@ export function renderBasisGuardHtml(payload) {
   <div class="grid-3" id="sprint-whats-new-grid"></div>
 
   <div class="sec-head">
-    <h2>1. Live Solana Mainnet Solvency &amp; Venue Trap Traffic Lights (13 Accounts, Atomic Slot)</h2>
+    <h2>1. Live Solana Mainnet Solvency &amp; Venue Trap Traffic Lights (CLI: 13-Acct Atomic Slot &middot; Browser: 8+5 CORS Batch)</h2>
     <div class="pill-row">
       <button class="btn action" id="btn-refresh-mainnet" type="button">Refresh Live Mainnet (13 Accounts, Live RPC)</button>
       <span class="pill" id="mainnet-refresh-status">Embedded Verified Snapshot</span>
@@ -299,15 +299,15 @@ export function renderBasisGuardHtml(payload) {
         <span class="card-title">Live Devnet PDA Explorer (Single getMultipleAccounts + SysvarC1ock)</span>
         <button class="btn action" id="btn-fetch-devnet-pdas" type="button">Fetch Live Devnet PDAs</button>
       </div>
-      <div class="note-muted" id="pda-explorer-status">Click to query live Devnet accounts (BGG2/BGG1, BGV2, BGM2, Nonce, SysvarC1ock) with zero external libs.</div>
+      <div class="note-muted" id="pda-explorer-status">Click to query live Devnet v2 accounts (BGG2, BGV2, BGM2, Nonce, SysvarC1ock) with zero external libs.</div>
       <div id="pda-explorer-output"></div>
     </div>
     <div class="card">
       <div class="card-head">
-        <span class="card-title">Walletless 6-Button Devnet SVM Attack &amp; Defense Simulator</span>
+        <span class="card-title">Walletless 8-Button Devnet SVM Simulator (BGG2 + BGV2 + BGM2)</span>
         <span class="badge BLUE" id="sim-mode-badge">NO WALLET REQUIRED</span>
       </div>
-      <div class="note-muted">Runs real Devnet simulateTransaction (zeroed sig, sigVerify: false, live SysvarC1ock + prepended 0x05 checkpoint so demos never expire after 61m).</div>
+      <div class="note-muted">Runs real Devnet simulateTransaction across Guardian, Vault &amp; Market PDAs (zeroed sig, sigVerify: false, live SysvarC1ock + prepended 0x05 checkpoint so demos never expire after 61m).</div>
       <div class="sim-grid" id="sim-buttons">
         <button class="btn sim-btn" data-sim="nonce" type="button">1. Durable-Nonce Attack (6003)</button>
         <button class="btn sim-btn" data-sim="vacuum" type="button">2. 1,034 bps Vacuum Spread (6014)</button>
@@ -315,6 +315,8 @@ export function renderBasisGuardHtml(payload) {
         <button class="btn sim-btn" data-sim="floor" type="button">4. Sub-$2,000 Floor (6018)</button>
         <button class="btn sim-btn" data-sim="pause_open" type="button">5. Pause Blocks OPEN (6007)</button>
         <button class="btn sim-btn" data-sim="pause_reduce" type="button">6. Pause &rarr; REDUCE_ONLY (PASS)</button>
+        <button class="btn sim-btn" data-sim="vault_vacuum" type="button">7. Vault 0x05+0x12 Vacuum (6014)</button>
+        <button class="btn sim-btn" data-sim="market_dblclaim" type="button">8. Market 0x23 Double-Claim (6031)</button>
       </div>
       <div id="sim-result-kv"></div>
       <pre class="sim-log" id="sim-result-logs">Select any attack or defense scenario above to inspect encoded wire bytes &amp; live Devnet SVM execution.</pre>
@@ -658,6 +660,13 @@ export function renderBasisGuardHtml(payload) {
     clearEl(row);
     pills.forEach((p) => {
       row.appendChild(el('span', { className: p.cls ? 'pill ' + p.cls : 'pill', textContent: p.txt }));
+    });
+    const navLinks = [
+      { href: 'https://github.com/jeffrey-graham/basisguard-solana', label: 'GitHub Repo ↗', cls: 'pill blue' },
+      { href: DEVNET && DEVNET.program_explorer_url ? DEVNET.program_explorer_url : 'https://explorer.solana.com/?cluster=devnet', label: 'Devnet Program ↗', cls: 'pill purple' },
+    ];
+    navLinks.forEach((l) => {
+      row.appendChild(el('a', { href: l.href, target: '_blank', rel: 'noopener noreferrer', className: l.cls, textContent: l.label }));
     });
   }
 
@@ -1250,13 +1259,21 @@ export function renderBasisGuardHtml(payload) {
       el('div', { className: 'metric-big ' + (devnetOk ? 'pos' : 'neg'), textContent: shortAddr(DEVNET.program_id) + ' (' + fmtKiB(dep.elf_bytes || 0) + ' live)' }),
     ]);
 
+    const initLink = txs.initialize?.signature
+      ? extLink(txs.initialize.explorer_url || ('https://explorer.solana.com/tx/' + txs.initialize.signature + '?cluster=devnet'), shortAddr(txs.initialize.signature))
+      : el('span', { textContent: 'init' });
+    const cpLink = txs.publish_regime_checkpoint?.signature
+      ? extLink(txs.publish_regime_checkpoint.explorer_url || ('https://explorer.solana.com/tx/' + txs.publish_regime_checkpoint.signature + '?cluster=devnet'), shortAddr(txs.publish_regime_checkpoint.signature))
+      : el('span', { textContent: 'cp' });
+    const initCpNode = el('span', null, [initLink, ' / ', cpLink]);
+
     const kvRows = [
       ['Live Devnet Program ID (Upgradeable v3)', extLink(DEVNET.program_explorer_url, shortAddr(DEVNET.program_id) + ' [Explorer]')],
-      ['Canonical Guardian PDA (' + (st.magic || 'BGG1') + ')', extLink(DEVNET.guardian_pda_explorer_url, shortAddr(DEVNET.guardian_pda) + ' (bump ' + ver.guardian_bump + ')')],
-      ['v2 SBFv3 Thin-LTO Build Status', isV2Live ? 'LIVE ON DEVNET (' + fmtKiB(dep.elf_bytes || 132880) + ')' : fmtKiB(V2_META.elf_bytes || 132880) + ' ELF frozen (c246518) · 23/23 locked Rust tests · 20-proof script ready'],
+      ['Canonical Guardian PDA (' + (st.magic || 'BGG2') + ')', extLink(DEVNET.guardian_pda_explorer_url, shortAddr(DEVNET.guardian_pda) + ' (bump ' + ver.guardian_bump + ')')],
+      ['v2 SBFv3 Thin-LTO Build Status', isV2Live ? 'LIVE ON DEVNET (' + fmtKiB(dep.elf_bytes || 132880) + ')' : fmtKiB(V2_META.elf_bytes || 132880) + ' ELF compiled · 23/23 locked Rust tests · 20-proof script ready'],
       ['On-Chain ELF SHA-256 Checksum', String(dep.elf_sha256 || 'n/a').slice(0, 20) + '...' + (dep.onchain_elf_verified ? ' (BYTE-MATCH)' : '')],
       ['Deploy SBFv3 Binary TX', dep.deploy_tx ? extLink('https://explorer.solana.com/tx/' + dep.deploy_tx + '?cluster=devnet', shortAddr(dep.deploy_tx) + ' (' + (dep.deploy_compute_units ?? 'n/a') + ' CU)') : 'Previously deployed'],
-      ['0x00 Initialize / 0x05 Checkpoint', (txs.initialize?.signature ? shortAddr(txs.initialize.signature) : 'init') + ' / ' + (txs.publish_regime_checkpoint?.signature ? shortAddr(txs.publish_regime_checkpoint.signature) : 'cp')],
+      ['0x00 Initialize / 0x05 Checkpoint', initCpNode],
       ['0x06 ValidateIntent ($10k PAC)', txs.validate_execution_intent_pass?.explorer_url ? extLink(txs.validate_execution_intent_pass.explorer_url, shortAddr(txs.validate_execution_intent_pass.signature) + ' (' + (txs.validate_execution_intent_pass.compute_units_consumed ?? 'n/a') + ' CU)') : 'n/a'],
       ['Decoded On-Chain Caps', 'min $' + (st.min_account_usd ?? 2000) + ' | spread <= ' + (st.max_spread_bps ?? 15) + 'bps | |basis| <= ' + (st.max_abs_basis_bps ?? 25) + 'bps | intents=' + (st.validated_intents ?? 0)],
     ];
@@ -1394,7 +1411,9 @@ export function renderBasisGuardHtml(payload) {
           const cpProb = gDv.getUint16(200, true);
           const intents = readU64(gDv, 224);
           const roIntents = readU64(gDv, 232);
-          const cpAgeStr = cpTs > 0n ? (devnetTs - cpTs) + 's/' + maxAge + 's' : 'none/' + maxAge + 's';
+          const cpAgeSec = cpTs > 0n ? devnetTs - cpTs : null;
+          const cpExpiredTag = cpAgeSec != null && cpAgeSec > BigInt(maxAge) ? ' [EXPIRED >' + maxAge + 's -> fail-closed 6022 armed on OPEN]' : '';
+          const cpAgeStr = cpAgeSec != null ? cpAgeSec + 's/' + maxAge + 's' + cpExpiredTag : 'none/' + maxAge + 's';
           rows.push(['Guardian PDA (BGG2 320B v' + ver + ')', 'paused=' + paused + ' | minUsd=$' + minUsd + ' | spread<=' + maxSp + 'bps | |basis|<=' + maxBas + 'bps']);
           rows.push(['BGG2 Checkpoint & Counters', 'prob=' + (cpProb / 100).toFixed(2) + '% (min ' + (minProb / 100).toFixed(0) + '%, age ' + cpAgeStr + ') | OPEN=' + intents + ' | RO=' + roIntents]);
         } else {
@@ -1493,6 +1512,29 @@ export function renderBasisGuardHtml(payload) {
     return b;
   }
 
+  function encodeIx12(validUntilTs, amountRaw, venueBit, spreadBps, basisBps, driftBps, perpLevBps, accountUsd) {
+    const b = new Uint8Array(35);
+    const dv = new DataView(b.buffer);
+    b[0] = 0x12;
+    dv.setBigInt64(1, BigInt(validUntilTs), true);
+    dv.setBigUint64(9, BigInt(amountRaw), true);
+    dv.setUint16(17, venueBit, true);
+    dv.setUint16(19, spreadBps, true);
+    dv.setInt16(21, basisBps, true);
+    dv.setUint16(23, driftBps, true);
+    dv.setUint16(25, perpLevBps, true);
+    dv.setBigUint64(27, BigInt(accountUsd), true);
+    return b;
+  }
+
+  function encodeIx23(validUntilTs) {
+    const b = new Uint8Array(9);
+    const dv = new DataView(b.buffer);
+    b[0] = 0x23;
+    dv.setBigInt64(1, BigInt(validUntilTs), true);
+    return b;
+  }
+
   function buildUnsignedSimTx(payerB58, ixs, blockhashB58) {
     const flags = new Map();
     flags.set(payerB58, { sig: true, wr: true });
@@ -1587,7 +1629,7 @@ export function renderBasisGuardHtml(payload) {
           ['Expected v2 SVM Outcome', 'PASS (err: null) — REDUCE_ONLY unwind bypasses pause, stale checkpoint & caps while enforcing non-revoked signer + durable-nonce rejection'],
         ];
         rows.forEach((r) => kvBox.appendChild(el('div', { className: 'kv' }, [el('span', { textContent: r[0] }), el('b', { textContent: r[1] })])));
-        logPre.textContent = 'v2 GuardianState (BGG2 320B) byte[27] = 0x01 (INTENT_MODE_REDUCE_ONLY).\\nProven in locked Rust unit tests (23/23 PASS, commit c246518) and ready for live Devnet v2 deploy.';
+        logPre.textContent = 'v2 GuardianState (BGG2 320B) byte[27] = 0x01 (INTENT_MODE_REDUCE_ONLY).\\nProven in locked Rust unit tests (23/23 PASS) and live on Solana Devnet.';
         return;
       }
 
@@ -1633,6 +1675,52 @@ export function renderBasisGuardHtml(payload) {
         ixs = [pauseIx, { prog: progId, metas: gMetas, data: valData }];
         expectedLabel = 'Custom(6007) ERR_GUARDIAN_PAUSED';
         expectedCode = 6007;
+      } else if (scenario === 'vault_vacuum') {
+        const vState = DEVNET?.verification?.decoded_vault_pda_state;
+        const vaultPda = DEVNET?.vault_pda || DEVNET?.verification?.vault_pda;
+        if (!isV2Live || !vaultPda || !vState) {
+          throw new Error('Live v2 Vault PDA metadata not available');
+        }
+        const allocData = encodeIx12(validUntil, 5000000, 1, 1034, 0, 10000, 23300, 10000);
+        wireHex = u8ToHex(allocData);
+        const allocMetas = [
+          { pk: authority, sig: true, wr: false },
+          { pk: guardPda, sig: false, wr: false },
+          { pk: vaultPda, sig: false, wr: true },
+          { pk: vState.mint, sig: false, wr: false },
+          { pk: vState.token_account, sig: false, wr: true },
+          { pk: vState.allowed_venue_dest, sig: false, wr: true },
+          { pk: SPL_TOKEN_PROGRAM_ID, sig: false, wr: false },
+          { pk: SYSVAR_IX_ID, sig: false, wr: false },
+        ];
+        ixs = [cpIx, { prog: progId, metas: allocMetas, data: allocData }];
+        expectedLabel = 'Custom(6014) ERR_SPREAD_EXCEEDS_CAP (BGV2 0x12 VaultAllocate)';
+        expectedCode = 6014;
+      } else if (scenario === 'market_dblclaim') {
+        const mState = DEVNET?.verification?.decoded_market_pda_state;
+        const vState = DEVNET?.verification?.decoded_vault_pda_state;
+        const marketPda = DEVNET?.market_pda || DEVNET?.verification?.market_pda;
+        const posPda = DEVNET?.verification?.position_pda;
+        if (!isV2Live || !marketPda || !posPda || !mState) {
+          throw new Error('Live v2 Market PDA metadata not available');
+        }
+        const claimData = encodeIx23(validUntil);
+        wireHex = u8ToHex(claimData);
+        const destTok = (vState && vState.allowed_venue_dest) || mState.escrow_token_account;
+        const claimMetas = [
+          { pk: authority, sig: true, wr: false },
+          { pk: guardPda, sig: false, wr: false },
+          { pk: marketPda, sig: false, wr: true },
+          { pk: posPda, sig: false, wr: true },
+          { pk: mState.mint, sig: false, wr: false },
+          { pk: mState.escrow_token_account, sig: false, wr: true },
+          { pk: destTok, sig: false, wr: true },
+          { pk: SPL_TOKEN_PROGRAM_ID, sig: false, wr: false },
+          { pk: SYSVAR_IX_ID, sig: false, wr: false },
+        ];
+        ixs = [{ prog: progId, metas: claimMetas, data: claimData }];
+        expectedLabel = 'Custom(6031) ERR_ALREADY_CLAIMED (BGM2 0x23 ClaimPayout)';
+        expectedCode = 6031;
       } else {
         const valData = encodeIx06(validUntil, 1, 1034, -80, 11500, 40000, 500, 1, true);
         wireHex = u8ToHex(valData);
